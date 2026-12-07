@@ -10,15 +10,16 @@ export class CloudflareError extends Error {
 }
 export class CloudflareMediaClient {
   constructor(private readonly config:MediaConfig,private readonly request:typeof fetch=fetch){}
-  private async get(provider:Provider,path:string):Promise<unknown>{
+  private async get(provider:Provider,path:string,method='GET',body?:FormData|string):Promise<unknown>{
     const token=provider==='images'?this.config.imagesToken:this.config.streamToken;
     let response:Response;
     try {
       response=await this.request('https://api.cloudflare.com/client/v4/accounts/'+this.config.accountId+path,{
-        method:'GET',headers:{Authorization:'Bearer '+token,Accept:'application/json'},redirect:'error',signal:AbortSignal.timeout(10000)
+        method,body,headers:{Authorization:'Bearer '+token,Accept:'application/json',...(typeof body==='string'?{'Content-Type':'application/json'}:{})},redirect:'error',signal:AbortSignal.timeout(10000)
       });
     } catch {throw new CloudflareError(provider,0,'transport failure');}
     if(!response.ok){await response.body?.cancel().catch(()=>{});throw new CloudflareError(provider,response.status,'request rejected');}
+    if(method==='DELETE' && response.status===204)return null;
     let data:unknown;
     try{
       const reader=response.body?.getReader();
@@ -30,6 +31,30 @@ export class CloudflareMediaClient {
     }catch{throw new CloudflareError(provider,response.status,'invalid response');}
     if(!object(data)||data.success!==true||!('result' in data)) throw new CloudflareError(provider,response.status,'API failure');
     return data.result;
+  }
+  async createUpload(kind:'IMAGE'|'VIDEO',expiresAt:Date){
+    const provider=kind==='IMAGE'?'images':'stream';
+    let result:unknown;
+    if(kind==='IMAGE'){
+      const form=new FormData();
+      form.set('requireSignedURLs','true');
+      form.set('expiry',expiresAt.toISOString());
+      result=await this.get(provider,'/images/v2/direct_upload','POST',form);
+    }else{
+      result=await this.get(provider,'/stream/direct_upload','POST',JSON.stringify({requireSignedURLs:true,expiry:expiresAt.toISOString(),maxDurationSeconds:this.config.maxVideoDurationSeconds}));
+    }
+    const assetId=object(result)?result[kind==='IMAGE'?'id':'uid']:null;
+    if(typeof assetId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(assetId)||!object(result)||typeof result.uploadURL!=='string') throw new CloudflareError(provider,200,'invalid upload grant');
+    let url:URL;
+    try{url=new URL(result.uploadURL);}catch{throw new CloudflareError(provider,200,'invalid upload URL');}
+    if(url.protocol!=='https:'||url.username||url.password||url.port||url.hash||url.hostname!==(kind==='IMAGE'?'upload.imagedelivery.net':'upload.videodelivery.net')) throw new CloudflareError(provider,200,'unexpected upload host');
+    return {assetId,uploadUrl:result.uploadURL};
+  }
+  async deleteAsset(kind:'IMAGE'|'VIDEO',id:string){
+    if(!/^[A-Za-z0-9_-]{1,128}$/.test(id))throw Error('Invalid asset ID');
+    const provider=kind==='IMAGE'?'images':'stream';
+    try{await this.get(provider,(kind==='IMAGE'?'/images/v1/':'/stream/')+encodeURIComponent(id),'DELETE');}
+    catch(e){if(!(e instanceof CloudflareError)||e.status!==404)throw e;}
   }
   async verifyImages(){
     // List first to distinguish an inaccessible Images account from a missing variant.

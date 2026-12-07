@@ -1,0 +1,13 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {uploadInput}=require('../dist/media/upload');
+const {CloudflareMediaClient}=require('../dist/media/cloudflare');
+const config={accountId:'a'.repeat(32),imagesToken:'image-token',streamToken:'stream-token',maxImageBytes:10000000,maxVideoBytes:100000000,maxVideoDurationSeconds:60};
+const expiry=new Date('2027-01-01T00:00:00Z');
+const image={kind:'IMAGE',bytes:100,mimeType:'image/png',revision:0};
+const response=result=>new Response(JSON.stringify({success:true,result}));
+test('upload validates declared kind, MIME, size and revision',()=>{assert.equal(uploadInput(image,config).bytes,100);for(const b of [{...image,bytes:0},{...image,bytes:10000001},{...image,mimeType:'image/svg+xml'},{...image,revision:'0'},{...image,uploadUrl:'https://example.com'},{...image,kind:'VIDEO'}])assert.throws(()=>uploadInput(b,config));});
+test('image grants private multipart upload',async()=>{const c=new CloudflareMediaClient(config,async(url,init)=>{assert.ok(url.endsWith('/images/v2/direct_upload'));assert.equal(init.method,'POST');assert.equal(init.body.get('requireSignedURLs'),'true');assert.equal(init.body.get('expiry'),expiry.toISOString());return response({id:'asset1',uploadURL:'https://upload.imagedelivery.net/test'});});assert.equal((await c.createUpload('IMAGE',expiry)).assetId,'asset1');});
+test('video grants private duration bounded upload',async()=>{const c=new CloudflareMediaClient(config,async(url,init)=>{assert.ok(url.endsWith('/stream/direct_upload'));assert.deepEqual(JSON.parse(init.body),{requireSignedURLs:true,expiry:expiry.toISOString(),maxDurationSeconds:60});return response({uid:'asset2',uploadURL:'https://upload.videodelivery.net/test'});});assert.equal((await c.createUpload('VIDEO',expiry)).assetId,'asset2');});
+test('reject foreign upload URL and invalid identifier',async()=>{for(const r of [{id:'x',uploadURL:'https://evil.example/x'},{id:'../x',uploadURL:'https://upload.imagedelivery.net/x'}]){const c=new CloudflareMediaClient(config,async()=>response(r));await assert.rejects(()=>c.createUpload('IMAGE',expiry));}});
+test('compensating deletion accepts empty 204',async()=>{const c=new CloudflareMediaClient(config,async(url,init)=>{assert.ok(url.endsWith('/stream/asset2'));assert.equal(init.method,'DELETE');return new Response(null,{status:204});});await c.deleteAsset('VIDEO','asset2');});
