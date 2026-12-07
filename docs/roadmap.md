@@ -8,6 +8,9 @@
 | KG-STORIES-1B | Core and publishing: schema/migrations, channels, draft/schedule/expiry/withdraw, public/admin endpoints, RBAC, audit; lifecycle and access regression tests. |
 | KG-STORIES-1C | Cloudflare images/video direct upload, provider verification, webhook/processing/cleanup; upload and readiness tests. |
 | KG-STORIES-2A | Existing ADMIN manager, list/filter, draft, preview, upload, publish/archive; UI and authorization tests. |
+| KG-STORIES-2A.5A | ADMIN viewer via KG logo, active stories, guarded signed preview independent of public feed, arrows/keyboard/swipe, branded confirmation, sticky preview; browser tests. |
+| KG-STORIES-2A.5B | ADMIN thumbnails and signed row preview; scoped smoke-record reconciliation and cleanup with explicit approval. |
+| KG-STORIES-2B.1 | Validated listing target contract and public CTA privacy (Traditional/Managed/HUB/Services); deny invalid targets and hide HUB supplier identity. |
 | KG-STORIES-2B | Listing-to-story with public snapshots, 9:16 deterministic templates, CTA, Traditional/Managed/HUB/Services, target invalidation; privacy and contract tests. |
 | KG-STORIES-3A | WEB carousel integration and player; failure isolation, responsive/RTL navigation and CTA tests. |
 | KG-STORIES-3B | MOBILE native player, video, gestures, cache, deep links, existing carousel; device tests. |

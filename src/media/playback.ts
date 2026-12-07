@@ -18,6 +18,13 @@ export function publicPlaybackExpiry(expiresAt:Date,now=Date.now()){
  if(exp<=Math.floor(now/1000))throw new NotFoundException();
  return exp;
 }
+export function adminPreviewAllowed(row:{status:string;publishAt:Date|null;expiresAt:Date|null;channel:{enabled:boolean};media:{status:string;verifiedAt:Date|null;providerAssetId:string|null}|null},now:Date){
+ const m=row.media;
+ if(!row.channel.enabled||!m?.verifiedAt||!m.providerAssetId||m.status==='FAILED')return false;
+ if(row.status==='DRAFT')return m.status==='PENDING'||m.status==='READY';
+ return row.status==='PUBLISHED'&&m.status==='READY'&&!!row.publishAt&&!!row.expiresAt&&row.expiresAt>now;
+}
+
 @Injectable()
 export class MediaPlaybackService{
  constructor(private readonly db:StoriesDatabase){}
@@ -31,12 +38,15 @@ export class MediaPlaybackService{
  async preview(storyId:string){
   const config=readMediaConfig(process.env);
   if(!config)throw new NotFoundException();
-  const row=await this.db.story.findUnique({where:{id:storyId},include:{media:true}});
-  if(!row||row.status!=='DRAFT'||!row.media?.verifiedAt||!row.media.providerAssetId||row.media.status==='FAILED')throw new NotFoundException();
+  const row=await this.db.story.findUnique({where:{id:storyId},include:{media:true,channel:true}});
+  const now=new Date();
+  if(!row||!adminPreviewAllowed(row,now)||!row.media?.providerAssetId)throw new NotFoundException();
   const m=row.media;
   if(m.provider!==(m.kind==='IMAGE'?'CLOUDFLARE_IMAGES':'CLOUDFLARE_STREAM'))throw new NotFoundException();
-  const exp=Math.floor(Date.now()/1000)+300;
+  const exp=row.status==='PUBLISHED'?publicPlaybackExpiry(row.expiresAt!,now.getTime()):Math.floor(now.getTime()/1000)+300;
   const playbackUrl=await this.sign(config,m.kind,m.providerAssetId!,exp);
+  const current=await this.db.story.findUnique({where:{id:storyId},include:{media:true,channel:true}});
+  if(!current||current.revision!==row.revision||current.media?.providerAssetId!==m.providerAssetId||!adminPreviewAllowed(current,new Date()))throw new NotFoundException();
   return {kind:m.kind,playbackUrl,expiresAt:new Date(exp*1000)};
  }
  async publicPlayback(storyId:string){
