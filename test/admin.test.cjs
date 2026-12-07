@@ -1,0 +1,12 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {authenticateGateway}=require('../dist/stories/admin-auth');
+const {actor,draftInput,publishInput,revision,StoriesAdminController}=require('../dist/stories/admin.controller');
+const token='a'.repeat(64), env={STORIES_ADMIN_GATEWAY_ENABLED:'true',STORIES_GATEWAY_TOKEN:token};
+test('gateway default off',()=>assert.throws(()=>authenticateGateway('Bearer '+token,{}),e=>e.getStatus()===404));
+test('gateway rejects missing or invalid secret and header',()=>{for(const h of [undefined,'Bearer '+ 'b'.repeat(64),'Bearer short', ['Bearer '+token]])assert.throws(()=>authenticateGateway(h,env),e=>e.getStatus()===401);assert.throws(()=>authenticateGateway('Bearer '+token,{...env,STORIES_GATEWAY_TOKEN:'short'}),e=>e.getStatus()===401);});
+test('gateway accepts matching token',()=>assert.doesNotThrow(()=>authenticateGateway('Bearer '+token,env)));
+test('actor and revision strictly validated',()=>{assert.equal(actor('admin-1'),'admin-1');for(const v of [null,'','a b',[]])assert.throws(()=>actor(v));for(const v of ['0',-1,1.5,2147483647])assert.throws(()=>revision(v));assert.equal(revision(0),0);});
+test('draft rejects unknown fields and incomplete target',()=>{const b={channelId:'kilogram-official',locale:'ar'};assert.equal(draftInput(b).locale,'ar');for(const x of [{...b,actorId:'fake'},{...b,targetKind:'LISTING'},{...b,locale:'xx'},{...b,title:null}])assert.throws(()=>draftInput(x));});
+test('publish window strict UTC and duration',()=>{assert.equal(publishInput({revision:0}).hours,24);assert.equal(publishInput({revision:0,publishAt:'2026-12-08T10:00:00Z'}).publishAt.toISOString(),'2026-12-08T10:00:00.000Z');for(const x of [{revision:0,hours:169},{revision:0,publishAt:'2026-02-30T10:00:00Z'},{revision:0,publishAt:'tomorrow'},{revision:0,actorId:'fake'}])assert.throws(()=>publishInput(x));});
+test('controller forwards validated actor and draft',()=>{const c=new StoriesAdminController({createDraft:(a,b)=>({a,b})},{});assert.equal(c.draft('admin-1',{channelId:'kilogram-official',locale:'pl'}).a,'admin-1');});
