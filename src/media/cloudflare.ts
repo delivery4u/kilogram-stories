@@ -48,7 +48,16 @@ export class CloudflareMediaClient {
     if(typeof assetId!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(assetId)||!object(result)||typeof result.uploadURL!=='string') throw new CloudflareError(provider,200,'invalid upload grant');
     let url:URL;
     try{url=new URL(result.uploadURL);}catch{throw new CloudflareError(provider,200,'invalid upload URL');}
-    if(url.protocol!=='https:'||url.username||url.password||url.port||url.hash||url.hostname!==(kind==='IMAGE'?'upload.imagedelivery.net':'upload.videodelivery.net')) throw new CloudflareError(provider,200,'unexpected upload host');
+    const hosts=kind==='IMAGE'?['upload.imagedelivery.net']:['upload.videodelivery.net','upload.cloudflarestream.com'];
+    if(kind==='VIDEO'&&/^[a-z0-9]{4,64}$/.test(this.config.streamCode??'')){
+      hosts.push('customer-'+this.config.streamCode+'.cloudflarestream.com','customer-'+this.config.streamCode+'.videodelivery.net');
+    }
+    if(url.protocol!=='https:'||url.username||url.password||url.port||url.hash||!hosts.includes(url.hostname)){
+      // The authenticated provider has allocated an asset, but no grant has been returned to our caller.
+      // Best effort release of the unused allocation; do not expose the URL or provider body.
+      try{await this.deleteAsset(kind,assetId);}catch{throw new CloudflareError(provider,200,'unexpected upload host; cleanup failed');}
+      throw new CloudflareError(provider,200,'unexpected upload host');
+    }
     return {assetId,uploadUrl:result.uploadURL};
   }
   async inspectAsset(kind:'IMAGE'|'VIDEO',id:string):Promise<{state:'PENDING'|'READY'|'FAILED';durationSeconds?:number}>{
