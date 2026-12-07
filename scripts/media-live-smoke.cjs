@@ -15,7 +15,12 @@ const drafts=[];
 let child,db,client;
 async function req(route,status,body){
  const r=await fetch(base+route,{headers,method:body===undefined?'GET':'POST',body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(30000)});
- assert.equal(r.status,status,route+' HTTP '+r.status);return r.json();
+ if(r.status!==status){
+  let diagnostic='';
+  try{const b=await r.json();if(typeof b.diagnostic==='string'&&/^(Cloudflare (images|stream) [a-z A-Z;>_.-]+ \(HTTP \d{1,3}\)( codes=\d+(,\d+)*)?|local persistence or revision failure)$/.test(b.diagnostic))diagnostic='; '+b.diagnostic;}catch{}
+  throw Error(route+' HTTP '+r.status+' expected '+status+diagnostic);
+ }
+ return r.json();
 }
 (async()=>{
  const [image,video]=process.argv.slice(2);
@@ -27,7 +32,7 @@ async function req(route,status,body){
   const stat=await fs.stat(file);if(!stat.isFile()||stat.size<1||stat.size>max)throw Error('Invalid fixture size');
   fixtures.push({kind,file,mime,bytes:await fs.readFile(file)});
  }
- child=spawn(process.execPath,['--env-file=.env','dist/main.js'],{env:{...process.env,PORT:'3220',STORIES_ADMIN_GATEWAY_ENABLED:'true',STORIES_GATEWAY_TOKEN:token,STORIES_MEDIA_ENABLED:'true',STORIES_PUBLIC_FEED_ENABLED:'true'},stdio:'ignore'});
+ child=spawn(process.execPath,['--env-file=.env','dist/main.js'],{env:{...process.env,PORT:'3220',STORIES_ADMIN_GATEWAY_ENABLED:'true',STORIES_GATEWAY_TOKEN:token,STORIES_MEDIA_ENABLED:'true',STORIES_PUBLIC_FEED_ENABLED:'true'},stdio:['ignore','inherit','inherit']});
  let ready=false;
  for(let i=0;i<40;i++){if(child.exitCode!==null)throw Error('Server exited');try{const r=await fetch(base+'/health/ready',{signal:AbortSignal.timeout(2000)});if(r.ok){ready=true;break;}}catch{}await sleep(500);}
  if(!ready)throw Error('Readiness timeout');

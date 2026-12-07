@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException, BadGatewayException, Logger } from '@nestjs/common';
 import { StoriesDatabase } from '../database';
 import { readMediaConfig, MediaConfig } from './config';
-import { CloudflareMediaClient } from './cloudflare';
+import { CloudflareMediaClient, CloudflareError } from './cloudflare';
 import { objectBody, revision } from '../stories/admin.controller';
 
 export function uploadInput(value:unknown,config:MediaConfig){
@@ -42,13 +42,15 @@ export class MediaUploadService{
         await tx.storyAuditLog.create({data:{storyId,actorId,action:'MEDIA_UPLOAD_GRANTED'}});
       });
       return {mediaId:reserved.id,kind:input.kind,status:'PENDING',uploadUrl:grant.uploadUrl,expiresAt,revision:input.revision+2};
-    }catch{
+    }catch(error){
+      const diagnostic=error instanceof CloudflareError?error.message:'local persistence or revision failure';
+      this.logger.warn('Media provisioning '+input.kind+': '+diagnostic);
       // Do not remove a persisted grant if the database commit outcome is ambiguous.
       try{
         const changed=await this.db.storyMedia.updateMany({where:{id:reserved.id,provider:null,status:'PENDING'},data:{status:'FAILED'}});
         if(changed.count===1&&grant)await client.deleteAsset(input.kind,grant.assetId);
       }catch{this.logger.warn('Media provisioning reconciliation required: '+reserved.id);}
-      throw new BadGatewayException('Media provisioning failed; inspect draft before retrying');
+      throw new BadGatewayException({message:'Media provisioning failed; inspect draft before retrying',diagnostic});
     }
   }
 }

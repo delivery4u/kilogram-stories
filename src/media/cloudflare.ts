@@ -4,8 +4,8 @@ type Provider='images'|'stream';
 type JsonObject=Record<string,unknown>;
 function object(v:unknown):v is JsonObject {return !!v && typeof v==='object' && !Array.isArray(v);}
 export class CloudflareError extends Error {
-  constructor(public readonly provider:Provider,public readonly status:number,public readonly reason:string){
-    super('Cloudflare '+provider+' '+reason+' (HTTP '+status+')');
+  constructor(public readonly provider:Provider,public readonly status:number,public readonly reason:string,public readonly codes:number[]=[]){
+    super('Cloudflare '+provider+' '+reason+' (HTTP '+status+')'+(codes.length?' codes='+codes.join(','):''));
   }
 }
 export class CloudflareMediaClient {
@@ -18,7 +18,6 @@ export class CloudflareMediaClient {
         method,body,headers:{Authorization:'Bearer '+token,Accept:'application/json',...(typeof body==='string'?{'Content-Type':'application/json'}:{})},redirect:'error',signal:AbortSignal.timeout(10000)
       });
     } catch {throw new CloudflareError(provider,0,'transport failure');}
-    if(!response.ok){await response.body?.cancel().catch(()=>{});throw new CloudflareError(provider,response.status,'request rejected');}
     if(method==='DELETE' && response.status===204)return null;
     let data:unknown;
     try{
@@ -28,8 +27,10 @@ export class CloudflareMediaClient {
       try{while(true){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>1048576){await reader.cancel();throw Error();}parts.push(value);}}
       finally{reader.releaseLock();}
       data=JSON.parse(Buffer.concat(parts).toString('utf8'));
-    }catch{throw new CloudflareError(provider,response.status,'invalid response');}
-    if(!object(data)||data.success!==true||!('result' in data)) throw new CloudflareError(provider,response.status,'API failure');
+    }catch{throw new CloudflareError(provider,response.status,response.ok?'invalid response':'request rejected');}
+    const codes=object(data)&&Array.isArray(data.errors)?data.errors.filter(object).map(e=>e.code).filter((v):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0&&v<=999999).slice(0,8):[];
+    if(!response.ok)throw new CloudflareError(provider,response.status,'request rejected',codes);
+    if(!object(data)||data.success!==true||!('result' in data)) throw new CloudflareError(provider,response.status,'API failure',codes);
     return data.result;
   }
   async createUpload(kind:'IMAGE'|'VIDEO',expiresAt:Date){
