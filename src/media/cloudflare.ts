@@ -22,11 +22,14 @@ export class CloudflareMediaClient {
     let data:unknown;
     try{
       const reader=response.body?.getReader();
-      if(!reader)throw Error();
+      if(!reader){if(method==='DELETE'&&response.status===200)return null;throw Error();}
       const parts:Uint8Array[]=[];let total=0;
       try{while(true){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>1048576){await reader.cancel();throw Error();}parts.push(value);}}
       finally{reader.releaseLock();}
-      data=JSON.parse(Buffer.concat(parts).toString('utf8'));
+      const raw=Buffer.concat(parts).toString('utf8');
+      // Stream DELETE can return HTTP 200 with an empty body; other methods still require JSON.
+      if(method==='DELETE'&&response.status===200&&raw.trim()==='')return null;
+      data=JSON.parse(raw);
     }catch{throw new CloudflareError(provider,response.status,response.ok?'invalid response':'request rejected');}
     const codes=object(data)&&Array.isArray(data.errors)?data.errors.filter(object).map(e=>e.code).filter((v):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0&&v<=999999).slice(0,8):[];
     if(!response.ok)throw new CloudflareError(provider,response.status,'request rejected',codes);
