@@ -15,6 +15,10 @@ enum StoryStatus {
   WITHDRAWN
   ARCHIVED
 }
+enum StoryMediaProvider {
+  CLOUDFLARE_IMAGES
+  CLOUDFLARE_STREAM
+}
 enum StoryMediaKind {
   IMAGE
   VIDEO
@@ -72,6 +76,15 @@ model StoryMedia {
   kind StoryMediaKind
   status StoryMediaStatus @default(PENDING)
   playbackUrl String?
+  provider StoryMediaProvider?
+  providerAssetId String?
+  uploadExpiresAt DateTime?
+  verifiedAt DateTime?
+  declaredBytes Int?
+  declaredMimeType String?
+  durationSeconds Float?
+  @@unique([provider, providerAssetId])
+  @@index([status, uploadExpiresAt])
 }
 model StoryAuditLog {
   id String @id @default(uuid())

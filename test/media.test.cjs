@@ -1,0 +1,15 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {readMediaConfig}=require('../dist/media/config');
+const {CloudflareMediaClient}=require('../dist/media/cloudflare');
+const env={STORIES_MEDIA_ENABLED:'true',CLOUDFLARE_ACCOUNT_ID:'a'.repeat(32),CLOUDFLARE_IMAGES_API_TOKEN:'i'.repeat(40),CLOUDFLARE_IMAGES_ACCOUNT_HASH:'hash_example',CLOUDFLARE_IMAGES_SIGNING_KEY:'s'.repeat(32),CLOUDFLARE_IMAGES_VARIANT:'stories',CLOUDFLARE_STREAM_API_TOKEN:'v'.repeat(40),CLOUDFLARE_STREAM_CUSTOMER_CODE:'abc123'};
+const config=readMediaConfig(env);
+const json=(result)=>new Response(JSON.stringify({success:true,result}));
+test('media disabled by default; force validates without enabling',()=>{assert.equal(readMediaConfig({}),null);assert.equal(readMediaConfig({...env,STORIES_MEDIA_ENABLED:'false'},true).uploadTtlSeconds,900);});
+test('enabled media rejects incomplete credentials without exposing values',()=>{assert.throws(()=>readMediaConfig({...env,CLOUDFLARE_IMAGES_API_TOKEN:'private bad value'}),e=>e.message==='Invalid CLOUDFLARE_IMAGES_API_TOKEN');});
+test('strict upload bounds and customer code',()=>{for(const x of [{STORIES_MEDIA_MAX_VIDEO_DURATION_SECONDS:'61'},{STORIES_MEDIA_UPLOAD_TTL_SECONDS:'1'},{STORIES_MEDIA_MAX_IMAGE_BYTES:'10000001'},{CLOUDFLARE_STREAM_CUSTOMER_CODE:'customer-abc.cloudflarestream.com'}])assert.throws(()=>readMediaConfig({...env,...x}));});
+test('provider checks use fixed host, separate credentials and no redirects',async()=>{const calls=[];const c=new CloudflareMediaClient(config,async(url,init)=>{calls.push([url,init]);return url.includes('/images/')?json({variant:{id:'stories',neverRequireSignedURLs:false}}):json([]);});await c.verifyImages();await c.verifyStream();assert.equal(calls[0][1].headers.Authorization,'Bearer '+config.imagesToken);assert.equal(calls[1][1].headers.Authorization,'Bearer '+config.streamToken);for(const [url,init] of calls){assert.ok(url.startsWith('https://api.cloudflare.com/client/v4/accounts/'));assert.equal(init.method,'GET');assert.equal(init.redirect,'error');}});
+test('reject public or ambiguous image variant',async()=>{for(const v of [true,undefined]){const c=new CloudflareMediaClient(config,async()=>json({variant:{id:'stories',neverRequireSignedURLs:v}}));await assert.rejects(()=>c.verifyImages(),/public access override/);}});
+test('API failure does not expose upstream body or credentials',async()=>{const c=new CloudflareMediaClient(config,async()=>new Response('private response',{status:403}));await assert.rejects(()=>c.verifyStream(),e=>e.status===403&&!e.message.includes('private response'));});
+test('reject malformed or unsuccessful provider responses',async()=>{for(const body of ['not json',JSON.stringify({success:false,result:[]}),JSON.stringify({success:true,result:{}})]){const c=new CloudflareMediaClient(config,async()=>new Response(body));await assert.rejects(()=>c.verifyStream());}});
+test('transport errors redacted',async()=>{const c=new CloudflareMediaClient(config,async()=>{throw Error('private upstream details');});await assert.rejects(()=>c.verifyStream(),e=>e.status===0&&!e.message.includes('private upstream'));});
