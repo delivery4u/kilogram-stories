@@ -25,8 +25,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      # Initial lockfile must be generated and committed before production.
-      - run: npm install --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
       - run: npm run prisma:validate
       - run: npm run typecheck
       - run: npm run build

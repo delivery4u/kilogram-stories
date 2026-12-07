@@ -1,0 +1,13 @@
+CREATE TYPE "StoryStatus" AS ENUM ('DRAFT','PUBLISHED','WITHDRAWN','ARCHIVED');
+CREATE TYPE "StoryMediaKind" AS ENUM ('IMAGE','VIDEO');
+CREATE TYPE "StoryMediaStatus" AS ENUM ('PENDING','READY','FAILED');
+CREATE TYPE "StoryChannelKind" AS ENUM ('OFFICIAL','USER','SELLER_PROFILE','HUB_SUPPLIER');
+CREATE TYPE "StoryTargetKind" AS ENUM ('LISTING','PROFILE','HUB','ARTICLE');
+CREATE TABLE "StoryChannel" ("id" TEXT PRIMARY KEY, "key" TEXT NOT NULL UNIQUE, "kind" "StoryChannelKind" NOT NULL, "externalId" TEXT, "enabled" BOOLEAN NOT NULL DEFAULT true, "position" INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE "Story" ("id" TEXT PRIMARY KEY, "channelId" TEXT NOT NULL REFERENCES "StoryChannel"("id") ON DELETE RESTRICT ON UPDATE CASCADE, "status" "StoryStatus" NOT NULL DEFAULT 'DRAFT', "locale" TEXT NOT NULL, "title" TEXT, "targetKind" "StoryTargetKind", "targetId" TEXT, "publishAt" TIMESTAMP(3), "expiresAt" TIMESTAMP(3), "revision" INTEGER NOT NULL DEFAULT 0, "createdBy" TEXT NOT NULL, "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "updatedAt" TIMESTAMP(3) NOT NULL, CONSTRAINT "story_locale" CHECK ("locale" IN ('pl','en','ar','ru')), CONSTRAINT "story_target_pair" CHECK (("targetKind" IS NULL) = ("targetId" IS NULL)), CONSTRAINT "story_window" CHECK ("status" <> 'PUBLISHED' OR ("publishAt" IS NOT NULL AND "expiresAt" IS NOT NULL AND "expiresAt" > "publishAt")));
+CREATE TABLE "StoryMedia" ("id" TEXT PRIMARY KEY, "storyId" TEXT NOT NULL UNIQUE REFERENCES "Story"("id") ON DELETE RESTRICT ON UPDATE CASCADE, "kind" "StoryMediaKind" NOT NULL, "status" "StoryMediaStatus" NOT NULL DEFAULT 'PENDING', "playbackUrl" TEXT, CONSTRAINT "media_ready_url" CHECK ("status" <> 'READY' OR "playbackUrl" IS NOT NULL));
+CREATE TABLE "StoryAuditLog" ("id" TEXT PRIMARY KEY, "storyId" TEXT NOT NULL REFERENCES "Story"("id") ON DELETE RESTRICT ON UPDATE CASCADE, "actorId" TEXT NOT NULL, "action" TEXT NOT NULL, "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX "Story_status_publishAt_expiresAt_idx" ON "Story"("status","publishAt","expiresAt");
+CREATE INDEX "Story_channelId_status_idx" ON "Story"("channelId","status");
+CREATE INDEX "StoryAuditLog_storyId_createdAt_idx" ON "StoryAuditLog"("storyId","createdAt");
+INSERT INTO "StoryChannel" ("id","key","kind") VALUES ('kilogram-official','kilogram','OFFICIAL');

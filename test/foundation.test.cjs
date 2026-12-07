@@ -8,5 +8,5 @@ test('invalid ports', () => { for(const PORT of ['0','65536','abc','1.5','1e3','
 test('missing database settings', () => { for(const key of ['DATABASE_URL','DIRECT_URL']) assert.throws(()=>readConfig({...env,[key]:undefined}),new RegExp(key)); });
 test('reject non-Postgres URL without leaking value', () => assert.throws(()=>readConfig({...env,DATABASE_URL:'https://secret@host/db'}),/^Error: Invalid DATABASE_URL$/));
 test('liveness does not query DB', () => assert.equal(new HealthController({}).live().status,'ok'));
-test('readiness verifies migrated table', async () => assert.equal((await new HealthController({storiesFoundation:{findFirst:async()=>null}}).ready()).status,'ready'));
+test('readiness verifies migrated table', async () => assert.equal((await new HealthController({storiesFoundation:{findFirst:async()=>null},storyChannel:{findFirst:async()=>null}}).ready()).status,'ready'));
 test('readiness fails closed without leaking DB error', async () => assert.rejects(()=>new HealthController({storiesFoundation:{findFirst:async()=>{throw Error('secret')}}}).ready(),e=>e.getStatus()===503 && !JSON.stringify(e.getResponse()).includes('secret')));

@@ -9,3 +9,76 @@ datasource db {
 model StoriesFoundation {
   id Int @id
 }
+enum StoryStatus {
+  DRAFT
+  PUBLISHED
+  WITHDRAWN
+  ARCHIVED
+}
+enum StoryMediaKind {
+  IMAGE
+  VIDEO
+}
+enum StoryMediaStatus {
+  PENDING
+  READY
+  FAILED
+}
+enum StoryChannelKind {
+  OFFICIAL
+  USER
+  SELLER_PROFILE
+  HUB_SUPPLIER
+}
+enum StoryTargetKind {
+  LISTING
+  PROFILE
+  HUB
+  ARTICLE
+}
+model StoryChannel {
+  id String @id @default(uuid())
+  key String @unique
+  kind StoryChannelKind
+  externalId String?
+  enabled Boolean @default(true)
+  position Int @default(0)
+  stories Story[]
+}
+model Story {
+  id String @id @default(uuid())
+  channelId String
+  channel StoryChannel @relation(fields: [channelId], references: [id], onDelete: Restrict)
+  status StoryStatus @default(DRAFT)
+  locale String
+  title String?
+  targetKind StoryTargetKind?
+  targetId String?
+  publishAt DateTime?
+  expiresAt DateTime?
+  revision Int @default(0)
+  createdBy String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  media StoryMedia?
+  audit StoryAuditLog[]
+  @@index([status, publishAt, expiresAt])
+  @@index([channelId, status])
+}
+model StoryMedia {
+  id String @id @default(uuid())
+  storyId String @unique
+  story Story @relation(fields: [storyId], references: [id], onDelete: Restrict)
+  kind StoryMediaKind
+  status StoryMediaStatus @default(PENDING)
+  playbackUrl String?
+}
+model StoryAuditLog {
+  id String @id @default(uuid())
+  storyId String
+  story Story @relation(fields: [storyId], references: [id], onDelete: Restrict)
+  actorId String
+  action String
+  createdAt DateTime @default(now())
+  @@index([storyId, createdAt])
+}
