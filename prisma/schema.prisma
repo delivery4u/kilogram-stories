@@ -36,10 +36,10 @@ enum StoryChannelKind {
 }
 enum StoryTargetKind {
   LISTING
-  MANAGED
   PROFILE
   HUB
   ARTICLE
+  MANAGED
 }
 model StoryChannel {
   id String @id @default(uuid())

@@ -19,10 +19,14 @@ test('default 24h and bounded window',()=>{
  assert.throws(()=>publicationWindow(now,new Date(now.getTime()-1)));
 });
 test('four locales only',()=>{for(const l of ['pl','en','ar','ru'])assert.ok(isLocale(l));for(const l of ['PL','de',null,[]])assert.equal(isLocale(l),false);});
-test('feed filters visibility and projects public fields',async()=>{
- const core=new StoriesCore({story:{findMany:async q=>{assert.equal(q.where.status,'PUBLISHED');assert.equal(q.where.targetKind,null);assert.equal(q.where.publishAt.lte,now);assert.equal(q.where.expiresAt.gt,now);assert.equal(q.where.channel.enabled,true);assert.equal(q.where.media.is.status,'READY');assert.equal(q.take,100);assert.equal(q.select.createdBy,undefined);return [];}}});
- assert.deepEqual(await core.feed('ar',now),{items:[]});
- await assert.rejects(()=>core.feed('de',now),e=>e.getStatus()===400);
+test('feed filters standalone visibility and projects public fields with listing flag off',async()=>{
+ const before=process.env.STORIES_LISTING_TARGETS_ENABLED;
+ try{
+  delete process.env.STORIES_LISTING_TARGETS_ENABLED;
+  const core=new StoriesCore({story:{findMany:async q=>{assert.equal(q.where.status,'PUBLISHED');assert.equal(q.where.targetKind,null);assert.equal(q.where.targetId,null);assert.equal(q.where.publishAt.lte,now);assert.equal(q.where.expiresAt.gt,now);assert.equal(q.where.channel.enabled,true);assert.equal(q.where.media.is.status,'READY');assert.equal(q.take,100);assert.equal(q.select.createdBy,undefined);return [];}}});
+  assert.deepEqual(await core.feed('ar',now),{items:[]});
+  await assert.rejects(()=>core.feed('de',now),e=>e.getStatus()===400);
+ }finally{if(before===undefined)delete process.env.STORIES_LISTING_TARGETS_ENABLED;else process.env.STORIES_LISTING_TARGETS_ENABLED=before;}
 });
 test('feed disabled by default',()=>{
  const before=process.env.STORIES_PUBLIC_FEED_ENABLED;
