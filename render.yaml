@@ -1,18 +1,26 @@
-# Proposed blueprint; do not apply until dedicated Neon and lockfile are ready.
+# Initial controlled deployment; all feature flags off.
 services:
   - type: web
     name: kilogram-stories-api
     runtime: node
+    branch: main
+    region: frankfurt
     plan: starter
-    buildCommand: npm ci --include=dev && npm run build
+    buildCommand: npm ci --include=dev && npm run prisma:validate && npm run build && npm test
     preDeployCommand: npm run prisma:deploy
     startCommand: npm start
     healthCheckPath: /health/ready
     autoDeployTrigger: off
     envVars:
       - key: NODE_VERSION
-        value: 22.16.0
+        value: 22.22.3
       - key: DATABASE_URL
         sync: false
       - key: DIRECT_URL
         sync: false
+      - key: STORIES_ADMIN_GATEWAY_ENABLED
+        value: "false"
+      - key: STORIES_MEDIA_ENABLED
+        value: "false"
+      - key: STORIES_PUBLIC_FEED_ENABLED
+        value: "false"
