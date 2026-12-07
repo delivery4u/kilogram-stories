@@ -44,3 +44,12 @@ jobs:
           done
           cat /tmp/stories.log
           exit 1
+  dependency-security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - run: npm audit --omit=dev --audit-level=low
