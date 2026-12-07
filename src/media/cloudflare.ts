@@ -32,6 +32,11 @@ export class CloudflareMediaClient {
     return data.result;
   }
   async verifyImages(){
+    // List first to distinguish an inaccessible Images account from a missing variant.
+    const listed=await this.get('images','/images/v1/variants');
+    if(!object(listed)||!object(listed.variants)) throw new CloudflareError('images',200,'invalid variants list');
+    if(!Object.prototype.hasOwnProperty.call(listed.variants,this.config.imagesVariant))
+      throw new CloudflareError('images',404,'configured variant absent; create it in Hosted images > Delivery or correct CLOUDFLARE_IMAGES_VARIANT');
     const result=await this.get('images','/images/v1/variants/'+encodeURIComponent(this.config.imagesVariant));
     if(!object(result)||!object(result.variant)||result.variant.id!==this.config.imagesVariant||result.variant.neverRequireSignedURLs!==false)
       throw new CloudflareError('images',200,'variant missing or public access override not explicitly disabled');
