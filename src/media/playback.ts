@@ -3,6 +3,7 @@ import { BadGatewayException, Injectable, NotFoundException, ConflictException }
 import { StoriesDatabase } from '../database';
 import { MediaConfig, readMediaConfig } from './config';
 import { CloudflareMediaClient } from './cloudflare';
+import { activeStoryWhere } from '../stories/listing-target';
 
 export function signedImageUrl(config:MediaConfig,id:string,exp:number){
  if(!/^[A-Za-z0-9_-]{1,128}$/.test(id)||!Number.isSafeInteger(exp)||exp<=Math.floor(Date.now()/1000))throw Error('Invalid image playback request');
@@ -53,14 +54,14 @@ export class MediaPlaybackService{
   const config=readMediaConfig(process.env);
   if(!config||process.env.STORIES_PUBLIC_FEED_ENABLED!=='true')throw new NotFoundException();
   const now=new Date();
-  const row=await this.db.story.findFirst({where:{id:storyId,status:'PUBLISHED',targetKind:null,publishAt:{lte:now},expiresAt:{gt:now},channel:{enabled:true},media:{is:{status:'READY',verifiedAt:{not:null},providerAssetId:{not:null}}}},include:{media:true}});
+  const row=await this.db.story.findFirst({where:{id:storyId,...activeStoryWhere(now)},include:{media:true}});
   if(!row?.expiresAt||!row.media?.providerAssetId)throw new NotFoundException();
   const m=row.media;
   if(m.provider!==(m.kind==='IMAGE'?'CLOUDFLARE_IMAGES':'CLOUDFLARE_STREAM'))throw new NotFoundException();
   const exp=publicPlaybackExpiry(row.expiresAt);
   const playbackUrl=await this.sign(config,m.kind,m.providerAssetId!,exp);
   // Recheck after upstream signing, especially for withdrawal or expiry during a Stream request.
-  const current=await this.db.story.findFirst({where:{id:storyId,revision:row.revision,status:'PUBLISHED',publishAt:{lte:new Date()},expiresAt:{gt:new Date()},channel:{enabled:true},media:{is:{id:m.id,status:'READY'}}},select:{id:true}});
+  const current=await this.db.story.findFirst({where:{id:storyId,revision:row.revision,...activeStoryWhere(new Date()),media:{is:{id:m.id,status:'READY',verifiedAt:{not:null},providerAssetId:m.providerAssetId,provider:m.provider,playbackUrl:{not:null}}}},select:{id:true}});
   if(!current)throw new NotFoundException();
   return {kind:m.kind,playbackUrl,expiresAt:new Date(exp*1000)};
  }

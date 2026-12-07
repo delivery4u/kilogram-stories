@@ -36,6 +36,7 @@ enum StoryChannelKind {
 }
 enum StoryTargetKind {
   LISTING
+  MANAGED
   PROFILE
   HUB
   ARTICLE

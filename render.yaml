@@ -24,3 +24,5 @@ services:
         value: "false"
       - key: STORIES_PUBLIC_FEED_ENABLED
         value: "false"
+      - key: STORIES_LISTING_TARGETS_ENABLED
+        value: "false"
