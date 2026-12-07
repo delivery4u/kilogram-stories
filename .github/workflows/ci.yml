@@ -1,0 +1,47 @@
+name: Stories foundation
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: stories
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: kilogram_stories
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U stories" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://stories:test@localhost:5432/kilogram_stories
+      DIRECT_URL: postgresql://stories:test@localhost:5432/kilogram_stories
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      # Initial lockfile must be generated and committed before production.
+      - run: npm install --no-audit --no-fund
+      - run: npm run prisma:validate
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+      - run: npm run prisma:deploy
+      - run: |
+          npm start > /tmp/stories.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:3000/health/ready; then
+              curl -fsS http://localhost:3000/health/live
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/stories.log
+          exit 1
