@@ -50,6 +50,27 @@ export class CloudflareMediaClient {
     if(url.protocol!=='https:'||url.username||url.password||url.port||url.hash||url.hostname!==(kind==='IMAGE'?'upload.imagedelivery.net':'upload.videodelivery.net')) throw new CloudflareError(provider,200,'unexpected upload host');
     return {assetId,uploadUrl:result.uploadURL};
   }
+  async inspectAsset(kind:'IMAGE'|'VIDEO',id:string):Promise<{state:'PENDING'|'READY'|'FAILED';durationSeconds?:number}>{
+    if(!/^[A-Za-z0-9_-]{1,128}$/.test(id))throw Error('Invalid asset ID');
+    const provider=kind==='IMAGE'?'images':'stream';
+    const result=await this.get(provider,(kind==='IMAGE'?'/images/v1/':'/stream/')+encodeURIComponent(id));
+    if(!object(result)||result[kind==='IMAGE'?'id':'uid']!==id)throw new CloudflareError(provider,200,'asset identity mismatch');
+    if(result.requireSignedURLs!==true)throw new CloudflareError(provider,200,'asset privacy not confirmed');
+    if(kind==='IMAGE'){
+      if(result.draft===true)return {state:'PENDING'};
+      if(result.draft!==undefined&&result.draft!==false)throw new CloudflareError(provider,200,'invalid draft state');
+      if(!Array.isArray(result.variants)||!result.variants.some(v=>typeof v==='string'&&v==='https://imagedelivery.net/'+this.config.imagesHash+'/'+id+'/'+this.config.imagesVariant))throw new CloudflareError(provider,200,'configured delivery variant not confirmed');
+      await this.verifyImages();
+      return {state:'READY'};
+    }
+    const status=result.status;
+    if(object(status)&&status.state==='error')return {state:'FAILED'};
+    if(result.readyToStream!==true||!object(status)||status.state!=='ready')return {state:'PENDING'};
+    const duration=result.duration,size=result.size;
+    if(typeof duration!=='number'||!Number.isFinite(duration)||duration<=0||typeof size!=='number'||!Number.isFinite(size)||size<=0)throw new CloudflareError(provider,200,'video metadata incomplete');
+    if(duration>this.config.maxVideoDurationSeconds||size>this.config.maxVideoBytes)return {state:'FAILED'};
+    return {state:'READY',durationSeconds:duration};
+  }
   async deleteAsset(kind:'IMAGE'|'VIDEO',id:string){
     if(!/^[A-Za-z0-9_-]{1,128}$/.test(id))throw Error('Invalid asset ID');
     const provider=kind==='IMAGE'?'images':'stream';

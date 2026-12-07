@@ -1,0 +1,13 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {CloudflareMediaClient}=require('../dist/media/cloudflare');
+const config={accountId:'a'.repeat(32),imagesToken:'i',streamToken:'s',imagesHash:'hash',imagesVariant:'stories',maxVideoBytes:100000000,maxVideoDurationSeconds:60};
+const response=result=>new Response(JSON.stringify({success:true,result}));
+const video={uid:'video1',requireSignedURLs:true,readyToStream:true,status:{state:'ready'},size:1000,duration:12};
+const client=result=>new CloudflareMediaClient(config,async()=>response(result));
+test('image draft remains pending',async()=>assert.deepEqual(await client({id:'image1',requireSignedURLs:true,draft:true}).inspectAsset('IMAGE','image1'),{state:'PENDING'}));
+test('image requires matching delivery variant and private variant configuration',async()=>{const c=new CloudflareMediaClient(config,async url=>response(url.endsWith('/variants')?{variants:{stories:{}}}:url.endsWith('/variants/stories')?{variant:{id:'stories',neverRequireSignedURLs:false}}:{id:'image1',requireSignedURLs:true,variants:['https://imagedelivery.net/hash/image1/stories']}));assert.equal((await c.inspectAsset('IMAGE','image1')).state,'READY');});
+test('image without matching variant rejected',async()=>await assert.rejects(()=>client({id:'image1',requireSignedURLs:true,variants:[]}).inspectAsset('IMAGE','image1')));
+test('video readiness requires identity and privacy',async()=>{for(const r of [{...video,uid:'other'},{...video,requireSignedURLs:false},{...video,requireSignedURLs:undefined}])await assert.rejects(()=>client(r).inspectAsset('VIDEO','video1'));});
+test('video processing and error states',async()=>{assert.equal((await client({...video,readyToStream:false}).inspectAsset('VIDEO','video1')).state,'PENDING');assert.equal((await client({...video,status:{state:'error'}}).inspectAsset('VIDEO','video1')).state,'FAILED');});
+test('video actual duration and bytes checked',async()=>{assert.deepEqual(await client(video).inspectAsset('VIDEO','video1'),{state:'READY',durationSeconds:12});for(const r of [{...video,size:100000001},{...video,duration:61}])assert.equal((await client(r).inspectAsset('VIDEO','video1')).state,'FAILED');await assert.rejects(()=>client({...video,size:undefined}).inspectAsset('VIDEO','video1'));});

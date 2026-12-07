@@ -7,5 +7,7 @@ import { StoriesAdminController } from './stories/admin.controller';
 import { GatewayGuard } from './stories/admin-auth';
 import { MediaUploadController } from './media/upload.controller';
 import { MediaUploadService } from './media/upload';
-@Module({controllers:[HealthController,StoriesFeedController,StoriesAdminController,MediaUploadController],providers:[StoriesDatabase,StoriesCore,GatewayGuard,MediaUploadService]})
+import { MediaReadinessService } from './media/readiness';
+import { MediaReadinessController } from './media/readiness.controller';
+@Module({controllers:[HealthController,StoriesFeedController,StoriesAdminController,MediaUploadController,MediaReadinessController],providers:[StoriesDatabase,StoriesCore,GatewayGuard,MediaUploadService,MediaReadinessService]})
 export class AppModule {}
