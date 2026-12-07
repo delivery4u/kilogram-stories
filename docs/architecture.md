@@ -1,0 +1,21 @@
+# Architecture decision record — KG-STORIES V1
+Approved 2026-12-07. Independent service, database and deployment. Implementation details below are proposed defaults subject to integration audit.
+
+## Boundaries
+- Render web service kilogram-stories-api, NestJS/TypeScript, hostname stories-api.kilogram.info.
+- Separate Neon project/compute, PostgreSQL, Prisma migrations, pooled runtime and direct migration connection; never access marketplace DB. Separate credentials per environment.
+- Cloudflare R2 or Images (provider selection pending), Stream for video; direct browser upload with short-lived scoped grants, CDN delivery; no proxying large files through either API. Verify provider webhook signatures, replay safety, ownership and processing readiness. Quotas, MIME/size/duration checks, cleanup of orphan assets; drafts private, published assets subject to expiry/revocation policy.
+- Main API owns identity, current admin permissions, public listing/profile/HUB data and KGS ordering. Stories owns content, lifecycle, media references, audit and analytics. No per-view main API requests. Service-to-service credentials scoped, rotated; timeouts and bounded retries. Fail closed for admin writes when authority unavailable. No shared signing secret if asymmetric verification/introspection available; audit actual auth before selecting.
+- WEB/MOBILE independently fetch public stories, reuse KGS carousel; graceful failure without blocking marketplace. Preserve featured profiles without stories. CTA routes through existing public/deep-link contract. No duplicate identity or KGS system.
+
+## V1 scope
+Only administrators publish via existing ADMIN, with read/manage/publish/analytics permissions mapped to current RBAC after audit. Create image, video or listing share. Draft, preview, publish now/schedule, withdraw, archive. Default 24h lifetime proposed; UTC publishAt/expiresAt, active iff published/ready and within interval; no dedicated worker required for visibility. Explicit bounded maintenance for cleanup and reconciliation. Public playback with progress, gestures, pause, skip, close, CTA. PL/EN/AR/RU including RTL. Traditional, Managed, HUB, Services (buy/sell and seek/offer). Deterministic vertical 9:16 listing cards; no AI necessary. No user publishing, comments, reactions, music, advanced editor, paid boosts, dedicated Redis or worker at launch.
+
+## Data and contracts
+Proposed models: StoryChannel, Story, StoryMedia, StoryTarget, StoryTranslation, StoryDailyStats, StoryAuditLog; simplify during schema design. External IDs without cross-database FKs. Store only public allowlisted listing snapshots and locale; HUB supplier identity/contact never exposed. Resolve listing on creation, revalidate before publishing and periodically in batches; invalid/withdrawn targets hide story or disable CTA according to approved policy. No unbounded stale cache, cap TTL by expiry. Public feed bounded, versioned, cacheable; admin writes non-cacheable, idempotent where appropriate, optimistic concurrency; validate target type/ID, no arbitrary redirect or SSRF. Typed CTA targets listing/profile/HUB/article (article reserved until integration), external URL only if approved with HTTPS allowlist. Public DTOs exclude audit and private provider identifiers. Aggregate bounded batched analytics, rate limit, avoid PII and do not inflate actual metrics.
+
+## Availability and security
+Health and readiness separate; readiness verifies own dependencies, no marketplace dependency on Stories. Feature flags default off for public rollout; safe rollback hides stories without disrupting profiles. Limit body size, strict CORS, secrets only in environment, logs redacted. Test expired/draft/withdrawn media, webhook spoof/replay, RBAC revocation, HUB privacy, target removal, degraded main API, CDN and Stories outage, RTL and deep links. Monitor latency, errors, database connections, upload failures and CDN usage. Backups and restore drill before production.
+
+## Future
+Editorial Web Stories separate durable indexable content type, localized canonical/hreflang and links to blog/knowledge/listings. Native ephemeral marketing stories not independent indexable pages. Coordinate with kilogram-seo-marketing. User publishing and AI only after stable V1.
