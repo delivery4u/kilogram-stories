@@ -81,6 +81,12 @@ export class CloudflareMediaClient {
     if(duration>this.config.maxVideoDurationSeconds||size>this.config.maxVideoBytes)return {state:'FAILED'};
     return {state:'READY',durationSeconds:duration};
   }
+  async streamPlaybackToken(id:string,expiresAt:number){
+    if(!/^[A-Za-z0-9_-]{1,128}$/.test(id)||!Number.isSafeInteger(expiresAt)||expiresAt<=Math.floor(Date.now()/1000))throw Error('Invalid playback request');
+    const result=await this.get('stream','/stream/'+encodeURIComponent(id)+'/token','POST',JSON.stringify({exp:expiresAt}));
+    if(!object(result)||typeof result.token!=='string'||result.token.length>8192||!/^[-_A-Za-z0-9]+\.[-_A-Za-z0-9]+\.[-_A-Za-z0-9]+$/.test(result.token))throw new CloudflareError('stream',200,'invalid playback token');
+    return result.token;
+  }
   async deleteAsset(kind:'IMAGE'|'VIDEO',id:string){
     if(!/^[A-Za-z0-9_-]{1,128}$/.test(id))throw Error('Invalid asset ID');
     const provider=kind==='IMAGE'?'images':'stream';

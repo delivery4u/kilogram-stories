@@ -1,0 +1,78 @@
+import { createHmac } from 'node:crypto';
+import { BadGatewayException, Injectable, NotFoundException, ConflictException } from '@nestjs/common';
+import { StoriesDatabase } from '../database';
+import { MediaConfig, readMediaConfig } from './config';
+import { CloudflareMediaClient } from './cloudflare';
+
+export function signedImageUrl(config:MediaConfig,id:string,exp:number){
+ if(!/^[A-Za-z0-9_-]{1,128}$/.test(id)||!Number.isSafeInteger(exp)||exp<=Math.floor(Date.now()/1000))throw Error('Invalid image playback request');
+ const url=new URL('https://imagedelivery.net/'+config.imagesHash+'/'+id+'/'+config.imagesVariant);
+ url.searchParams.set('exp',String(exp));
+ // Cloudflare Images signs the pathname and query (including exp, excluding sig).
+ const sig=createHmac('sha256',config.imagesSigningKey).update(url.pathname+'?'+url.searchParams.toString()).digest('hex');
+ url.searchParams.set('sig',sig);
+ return url.toString();
+}
+export function publicPlaybackExpiry(expiresAt:Date,now=Date.now()){
+ const exp=Math.min(Math.floor(expiresAt.getTime()/1000),Math.floor(now/1000)+300);
+ if(exp<=Math.floor(now/1000))throw new NotFoundException();
+ return exp;
+}
+@Injectable()
+export class MediaPlaybackService{
+ constructor(private readonly db:StoriesDatabase){}
+ private async sign(config:MediaConfig,kind:'IMAGE'|'VIDEO',id:string,exp:number){
+  try{
+   if(kind==='IMAGE')return signedImageUrl(config,id,exp);
+   const token=await new CloudflareMediaClient(config).streamPlaybackToken(id,exp);
+   return 'https://customer-'+config.streamCode+'.cloudflarestream.com/'+token+'/manifest/video.m3u8';
+  }catch{throw new BadGatewayException('Media playback unavailable');}
+ }
+ async preview(storyId:string){
+  const config=readMediaConfig(process.env);
+  if(!config)throw new NotFoundException();
+  const row=await this.db.story.findUnique({where:{id:storyId},include:{media:true}});
+  if(!row||row.status!=='DRAFT'||!row.media?.verifiedAt||!row.media.providerAssetId||row.media.status==='FAILED')throw new NotFoundException();
+  const m=row.media;
+  if(m.provider!==(m.kind==='IMAGE'?'CLOUDFLARE_IMAGES':'CLOUDFLARE_STREAM'))throw new NotFoundException();
+  const exp=Math.floor(Date.now()/1000)+300;
+  const playbackUrl=await this.sign(config,m.kind,m.providerAssetId!,exp);
+  return {kind:m.kind,playbackUrl,expiresAt:new Date(exp*1000)};
+ }
+ async publicPlayback(storyId:string){
+  const config=readMediaConfig(process.env);
+  if(!config||process.env.STORIES_PUBLIC_FEED_ENABLED!=='true')throw new NotFoundException();
+  const now=new Date();
+  const row=await this.db.story.findFirst({where:{id:storyId,status:'PUBLISHED',targetKind:null,publishAt:{lte:now},expiresAt:{gt:now},channel:{enabled:true},media:{is:{status:'READY',verifiedAt:{not:null},providerAssetId:{not:null}}}},include:{media:true}});
+  if(!row?.expiresAt||!row.media?.providerAssetId)throw new NotFoundException();
+  const m=row.media;
+  if(m.provider!==(m.kind==='IMAGE'?'CLOUDFLARE_IMAGES':'CLOUDFLARE_STREAM'))throw new NotFoundException();
+  const exp=publicPlaybackExpiry(row.expiresAt);
+  const playbackUrl=await this.sign(config,m.kind,m.providerAssetId!,exp);
+  // Recheck after upstream signing, especially for withdrawal or expiry during a Stream request.
+  const current=await this.db.story.findFirst({where:{id:storyId,revision:row.revision,status:'PUBLISHED',publishAt:{lte:new Date()},expiresAt:{gt:new Date()},channel:{enabled:true},media:{is:{id:m.id,status:'READY'}}},select:{id:true}});
+  if(!current)throw new NotFoundException();
+  return {kind:m.kind,playbackUrl,expiresAt:new Date(exp*1000)};
+ }
+ async confirmReady(actorId:string,storyId:string,revision:number){
+  const config=readMediaConfig(process.env);
+  if(!config)throw new NotFoundException();
+  const row=await this.db.story.findUnique({where:{id:storyId},include:{media:true}});
+  if(!row||row.status!=='DRAFT'||row.revision!==revision||!row.media?.verifiedAt||!row.media.providerAssetId||row.media.status!=='PENDING')throw new ConflictException('Verified draft required');
+  const m=row.media;
+  if(m.provider!==(m.kind==='IMAGE'?'CLOUDFLARE_IMAGES':'CLOUDFLARE_STREAM'))throw new ConflictException('Invalid provider');
+  let inspected;
+  try{inspected=await new CloudflareMediaClient(config).inspectAsset(m.kind,m.providerAssetId!);}catch{throw new BadGatewayException('Media verification unavailable');}
+  if(inspected.state!=='READY')throw new ConflictException('Provider not ready');
+  // No signed URL persisted. The existing playbackUrl column holds only our relative resolver path.
+  const playbackUrl='/api/v1/stories/'+storyId+'/playback';
+  return this.db.$transaction(async tx=>{
+   const changed=await tx.story.updateMany({where:{id:storyId,status:'DRAFT',revision},data:{revision:{increment:1}}});
+   if(changed.count!==1)throw new ConflictException('Draft changed');
+   const updated=await tx.storyMedia.updateMany({where:{id:m.id,status:'PENDING',providerAssetId:m.providerAssetId},data:{status:'READY',verifiedAt:new Date(),playbackUrl}});
+   if(updated.count!==1)throw new ConflictException('Media changed');
+   await tx.storyAuditLog.create({data:{storyId,actorId,action:'MEDIA_READY'}});
+   return {state:'READY',revision:revision+1};
+  });
+ }
+}

@@ -7,6 +7,7 @@ const {setTimeout:sleep}=require('node:timers/promises');
 const {readMediaConfig}=require('../dist/media/config');
 const {CloudflareMediaClient}=require('../dist/media/cloudflare');
 const {PrismaClient}=require('@prisma/client');
+const {cleanupTestDraft}=require('./cleanup-media-test.cjs');
 const token=randomBytes(32).toString('hex');
 const base='http://127.0.0.1:3220';
 const path='/internal/v1/stories';
@@ -60,11 +61,7 @@ async function req(route,status,body){
  console.log('Media live checks PASS');
 })().catch(e=>{console.error(e.message);process.exitCode=1;}).finally(async()=>{
  for(const id of drafts){try{
-  const row=await db.story.findUnique({where:{id},include:{media:true}});
-  if(row?.status==='DRAFT'){
-   await req(path+'/'+id+'/archive',201,{revision:row.revision});
-   if(row.media?.providerAssetId){await client.deleteAsset(row.media.kind,row.media.providerAssetId);await db.storyMedia.update({where:{id:row.media.id},data:{status:'FAILED',verifiedAt:null}});}
-  }
+  await cleanupTestDraft(db,client,id);
  }catch{console.error('Cleanup required for test draft '+id);process.exitCode=1;}}
  if(db)await db.$disconnect();if(child&&child.exitCode===null){child.kill('SIGTERM');}
  if(!process.exitCode)console.log('Media live smoke and cleanup PASS');

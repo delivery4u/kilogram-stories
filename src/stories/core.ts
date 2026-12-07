@@ -20,7 +20,7 @@ export class StoriesCore {
     let window;
     try { window = publicationWindow(new Date(), publishAt, hours); } catch { throw new BadRequestException('Invalid publication window'); }
     return this.db.$transaction(async tx => {
-      const changed = await tx.story.updateMany({where:{id,revision,status:'DRAFT',targetKind:null,channel:{enabled:true},media:{is:{status:'READY',playbackUrl:{not:null}}}},data:{status:'PUBLISHED',...window,revision:{increment:1}}});
+      const changed = await tx.story.updateMany({where:{id,revision,status:'DRAFT',targetKind:null,channel:{enabled:true},media:{is:{status:'READY',verifiedAt:{not:null},providerAssetId:{not:null},playbackUrl:{not:null}}}},data:{status:'PUBLISHED',...window,revision:{increment:1}}});
       if (changed.count !== 1) throw new ConflictException('Story not publishable or revision changed');
       await tx.storyAuditLog.create({data:{storyId:id,actorId,action:'PUBLISH'}});
       return tx.story.findUniqueOrThrow({where:{id}});
@@ -43,7 +43,7 @@ export class StoriesCore {
   }
   async feed(locale: string, now = new Date()) {
     if (!isLocale(locale)) throw new BadRequestException('Invalid locale');
-    const rows = await this.db.story.findMany({where:{locale,status:'PUBLISHED',targetKind:null,publishAt:{lte:now},expiresAt:{gt:now},channel:{enabled:true},media:{is:{status:'READY',playbackUrl:{not:null}}}},orderBy:[{channel:{position:'asc'}},{publishAt:'desc'},{id:'asc'}],take:100,select:{id:true,title:true,locale:true,publishAt:true,expiresAt:true,channel:{select:{key:true,kind:true}},media:{select:{kind:true,playbackUrl:true}}}});
+    const rows = await this.db.story.findMany({where:{locale,status:'PUBLISHED',targetKind:null,publishAt:{lte:now},expiresAt:{gt:now},channel:{enabled:true},media:{is:{status:'READY',verifiedAt:{not:null},providerAssetId:{not:null},playbackUrl:{not:null}}}},orderBy:[{channel:{position:'asc'}},{publishAt:'desc'},{id:'asc'}],take:100,select:{id:true,title:true,locale:true,publishAt:true,expiresAt:true,channel:{select:{key:true,kind:true}},media:{select:{kind:true,playbackUrl:true}}}});
     return {items:rows};
   }
 }

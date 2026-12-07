@@ -9,5 +9,7 @@ import { MediaUploadController } from './media/upload.controller';
 import { MediaUploadService } from './media/upload';
 import { MediaReadinessService } from './media/readiness';
 import { MediaReadinessController } from './media/readiness.controller';
-@Module({controllers:[HealthController,StoriesFeedController,StoriesAdminController,MediaUploadController,MediaReadinessController],providers:[StoriesDatabase,StoriesCore,GatewayGuard,MediaUploadService,MediaReadinessService]})
+import { MediaPlaybackService } from './media/playback';
+import { MediaPreviewController, PublicPlaybackController } from './media/playback.controller';
+@Module({controllers:[HealthController,StoriesFeedController,StoriesAdminController,MediaUploadController,MediaReadinessController,MediaPreviewController,PublicPlaybackController],providers:[StoriesDatabase,StoriesCore,GatewayGuard,MediaUploadService,MediaReadinessService,MediaPlaybackService]})
 export class AppModule {}
