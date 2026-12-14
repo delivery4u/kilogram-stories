@@ -1,4 +1,5 @@
 import type { MediaConfig } from './config';
+import { validDimensions, type MediaDimensions } from './dimensions';
 
 type Provider='images'|'stream';
 type JsonObject=Record<string,unknown>;
@@ -63,7 +64,7 @@ export class CloudflareMediaClient {
     }
     return {assetId,uploadUrl:result.uploadURL};
   }
-  async inspectAsset(kind:'IMAGE'|'VIDEO',id:string):Promise<{state:'PENDING'|'READY'|'FAILED';durationSeconds?:number}>{
+  async inspectAsset(kind:'IMAGE'|'VIDEO',id:string):Promise<{state:'PENDING'|'READY'|'FAILED';durationSeconds?:number}&Partial<MediaDimensions>>{
     if(!/^[A-Za-z0-9_-]{1,128}$/.test(id))throw Error('Invalid asset ID');
     const provider=kind==='IMAGE'?'images':'stream';
     const result=await this.get(provider,(kind==='IMAGE'?'/images/v1/':'/stream/')+encodeURIComponent(id));
@@ -82,7 +83,8 @@ export class CloudflareMediaClient {
     const duration=result.duration,size=result.size;
     if(typeof duration!=='number'||!Number.isFinite(duration)||duration<=0||typeof size!=='number'||!Number.isFinite(size)||size<=0)throw new CloudflareError(provider,200,'video metadata incomplete');
     if(duration>this.config.maxVideoDurationSeconds||size>this.config.maxVideoBytes)return {state:'FAILED'};
-    return {state:'READY',durationSeconds:duration};
+    const dimensions=object(result.input)?validDimensions(result.input.width,result.input.height):null;
+    return {state:'READY',durationSeconds:duration,...(dimensions??{})};
   }
   async streamPlaybackToken(id:string,expiresAt:number){
     if(!/^[A-Za-z0-9_-]{1,128}$/.test(id)||!Number.isSafeInteger(expiresAt)||expiresAt<=Math.floor(Date.now()/1000))throw Error('Invalid playback request');

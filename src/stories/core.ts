@@ -2,6 +2,7 @@ import { Injectable, BadRequestException, ConflictException, NotFoundException }
 import { StoriesDatabase } from '../database';
 import { isLocale, publicationWindow } from './lifecycle';
 import { StoryTargetKind, Prisma } from '@prisma/client';
+import { publicMediaMetadata } from '../media/dimensions';
 import { activeStoryWhere, assertDraftBinding, isListingTarget, listingSources, listingTargetsEnabled, publicationTargetWhere, publicCtaDescriptor, VerifiedTarget } from './listing-target';
 
 @Injectable()
@@ -58,7 +59,7 @@ export class StoriesCore {
   }
   async feed(locale: string, now = new Date()) {
     if (!isLocale(locale)) throw new BadRequestException('Invalid locale');
-    const rows = await this.db.story.findMany({where:{locale,...activeStoryWhere(now)},orderBy:[{channel:{position:'asc'}},{publishAt:'desc'},{id:'asc'}],take:100,select:{id:true,title:true,locale:true,publishAt:true,expiresAt:true,targetKind:true,targetId:true,channel:{select:{key:true,kind:true}},media:{select:{kind:true,playbackUrl:true}}}});
-    return {items:rows.map(({targetKind,targetId,...row})=>({...row,...(listingTargetsEnabled()?publicCtaDescriptor({...row,targetKind,targetId}):{})}))};
+    const rows = await this.db.story.findMany({where:{locale,...activeStoryWhere(now)},orderBy:[{channel:{position:'asc'}},{publishAt:'desc'},{id:'asc'}],take:100,select:{id:true,title:true,locale:true,publishAt:true,expiresAt:true,targetKind:true,targetId:true,channel:{select:{key:true,kind:true}},media:{select:{kind:true,playbackUrl:true,width:true,height:true,durationSeconds:true}}}});
+    return {items:rows.map(({targetKind,targetId,...row})=>({...row,media:row.media?{kind:row.media.kind,playbackUrl:row.media.playbackUrl,...publicMediaMetadata(row.media)}:row.media,...(listingTargetsEnabled()?publicCtaDescriptor({...row,targetKind,targetId}):{})}))};
   }
 }

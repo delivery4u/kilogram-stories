@@ -4,6 +4,7 @@ import { StoriesDatabase } from '../database';
 import { MediaConfig, readMediaConfig } from './config';
 import { CloudflareMediaClient } from './cloudflare';
 import { activeStoryWhere } from '../stories/listing-target';
+import { readDeliveredImageDimensions, validDimensions } from './dimensions';
 
 export function signedImageUrl(config:MediaConfig,id:string,exp:number){
  if(!/^[A-Za-z0-9_-]{1,128}$/.test(id)||!Number.isSafeInteger(exp)||exp<=Math.floor(Date.now()/1000))throw Error('Invalid image playback request');
@@ -75,12 +76,16 @@ export class MediaPlaybackService{
   let inspected;
   try{inspected=await new CloudflareMediaClient(config).inspectAsset(m.kind,m.providerAssetId!);}catch{throw new BadGatewayException('Media verification unavailable');}
   if(inspected.state!=='READY')throw new ConflictException('Provider not ready');
+  // Optional dimensions are obtained from trusted provider data, never from client declarations.
+  const dimensions=m.kind==='IMAGE'
+   ?await readDeliveredImageDimensions(signedImageUrl(config,m.providerAssetId!,Math.floor(Date.now()/1000)+60))
+   :validDimensions(inspected.width,inspected.height);
   // No signed URL persisted. The existing playbackUrl column holds only our relative resolver path.
   const playbackUrl='/api/v1/stories/'+storyId+'/playback';
   return this.db.$transaction(async tx=>{
    const changed=await tx.story.updateMany({where:{id:storyId,status:'DRAFT',revision},data:{revision:{increment:1}}});
    if(changed.count!==1)throw new ConflictException('Draft changed');
-   const updated=await tx.storyMedia.updateMany({where:{id:m.id,status:'PENDING',providerAssetId:m.providerAssetId},data:{status:'READY',verifiedAt:new Date(),playbackUrl}});
+   const updated=await tx.storyMedia.updateMany({where:{id:m.id,status:'PENDING',providerAssetId:m.providerAssetId},data:{status:'READY',verifiedAt:new Date(),playbackUrl,width:dimensions?.width??null,height:dimensions?.height??null,durationSeconds:inspected.durationSeconds??null}});
    if(updated.count!==1)throw new ConflictException('Media changed');
    await tx.storyAuditLog.create({data:{storyId,actorId,action:'MEDIA_READY'}});
    return {state:'READY',revision:revision+1};

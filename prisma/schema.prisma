@@ -84,6 +84,8 @@ model StoryMedia {
   declaredBytes Int?
   declaredMimeType String?
   durationSeconds Float?
+  width Int?
+  height Int?
   @@unique([provider, providerAssetId])
   @@index([status, uploadExpiresAt])
 }

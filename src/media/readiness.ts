@@ -21,7 +21,7 @@ export class MediaReadinessService{
     return this.db.$transaction(async tx=>{
       const changed=await tx.story.updateMany({where:{id:storyId,status:'DRAFT',revision:expectedRevision},data:{revision:{increment:1}}});
       if(changed.count!==1)throw new ConflictException('Draft changed');
-      const updated=await tx.storyMedia.updateMany({where:{id:media.id,providerAssetId:media.providerAssetId,status:'PENDING'},data:inspected.state==='READY'?{verifiedAt:new Date(),durationSeconds:inspected.durationSeconds??null}:{status:'FAILED',verifiedAt:null}});
+      const updated=await tx.storyMedia.updateMany({where:{id:media.id,providerAssetId:media.providerAssetId,status:'PENDING'},data:inspected.state==='READY'?{verifiedAt:new Date(),durationSeconds:inspected.durationSeconds??null,width:inspected.width??null,height:inspected.height??null}:{status:'FAILED',verifiedAt:null,width:null,height:null,durationSeconds:null}});
       if(updated.count!==1)throw new ConflictException('Media changed');
       await tx.storyAuditLog.create({data:{storyId,actorId,action:inspected.state==='READY'?'MEDIA_PROVIDER_VERIFIED':'MEDIA_PROVIDER_FAILED'}});
       return {state:inspected.state==='READY'?'VERIFIED': 'FAILED',revision:expectedRevision+1};
