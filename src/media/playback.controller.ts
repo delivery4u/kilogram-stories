@@ -1,8 +1,9 @@
-import { BadRequestException, NotFoundException, Body, Controller, Get, Header, Headers, Param, Post, UseGuards } from '@nestjs/common';
+import { BadRequestException, NotFoundException, Body, Controller, Get, Header, Headers, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { GatewayGuard } from '../stories/admin-auth';
 import { actor, objectBody, revision } from '../stories/admin.controller';
 import { MediaPlaybackService } from './playback';
 import { publicPlaybackAdmission } from '../stories/public-admission';
+import { isImageQuality } from './adaptive-images';
 function id(value:string){if(!/^[A-Za-z0-9_-]{1,128}$/.test(value))throw new BadRequestException('Invalid identifier');return value;}
 @Controller('internal/v1/stories')
 @UseGuards(GatewayGuard)
@@ -21,9 +22,10 @@ export class PublicPlaybackController{
  @Get(':id/playback')
  @Header('Cache-Control','private, no-store')
  @Header('X-Robots-Tag','noindex, nofollow')
- playback(@Param('id') storyId:string){
+ playback(@Param('id') storyId:string,@Query('quality') quality:unknown='default'){
   if(process.env.STORIES_PUBLIC_FEED_ENABLED!=='true')throw new NotFoundException();
   const validId=id(storyId);
-  return publicPlaybackAdmission.run(()=>this.service.publicPlayback(validId));
+  if(!isImageQuality(quality))throw new BadRequestException('Invalid quality');
+  return publicPlaybackAdmission.run(()=>this.service.publicPlayback(validId,quality));
  }
 }

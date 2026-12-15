@@ -5,6 +5,7 @@ import { MediaConfig, readMediaConfig } from './config';
 import { CloudflareMediaClient } from './cloudflare';
 import { activeStoryWhere } from '../stories/listing-target';
 import { readDeliveredImageDimensions, validDimensions } from './dimensions';
+import { createAdaptiveImagePolicy, type ImageQuality } from './adaptive-images';
 
 export function signedImageUrl(config:MediaConfig,id:string,exp:number){
  if(!/^[A-Za-z0-9_-]{1,128}$/.test(id)||!Number.isSafeInteger(exp)||exp<=Math.floor(Date.now()/1000))throw Error('Invalid image playback request');
@@ -29,6 +30,7 @@ export function adminPreviewAllowed(row:{status:string;publishAt:Date|null;expir
 
 @Injectable()
 export class MediaPlaybackService{
+ private readonly adaptiveImage=createAdaptiveImagePolicy();
  constructor(private readonly db:StoriesDatabase){}
  private async sign(config:MediaConfig,kind:'IMAGE'|'VIDEO',id:string,exp:number){
   try{
@@ -51,7 +53,7 @@ export class MediaPlaybackService{
   if(!current||current.revision!==row.revision||current.media?.providerAssetId!==m.providerAssetId||!adminPreviewAllowed(current,new Date()))throw new NotFoundException();
   return {kind:m.kind,playbackUrl,expiresAt:new Date(exp*1000)};
  }
- async publicPlayback(storyId:string){
+ async publicPlayback(storyId:string,quality:ImageQuality='default'){
   const config=readMediaConfig(process.env);
   if(!config||process.env.STORIES_PUBLIC_FEED_ENABLED!=='true')throw new NotFoundException();
   const now=new Date();
@@ -59,8 +61,9 @@ export class MediaPlaybackService{
   if(!row?.expiresAt||!row.media?.providerAssetId)throw new NotFoundException();
   const m=row.media;
   if(m.provider!==(m.kind==='IMAGE'?'CLOUDFLARE_IMAGES':'CLOUDFLARE_STREAM'))throw new NotFoundException();
+  const delivery=m.kind==='IMAGE'?await this.adaptiveImage(config,quality):config;
   const exp=publicPlaybackExpiry(row.expiresAt);
-  const playbackUrl=await this.sign(config,m.kind,m.providerAssetId!,exp);
+  const playbackUrl=await this.sign(delivery,m.kind,m.providerAssetId!,exp);
   // Recheck after upstream signing, especially for withdrawal or expiry during a Stream request.
   const current=await this.db.story.findFirst({where:{id:storyId,revision:row.revision,...activeStoryWhere(new Date()),media:{is:{id:m.id,status:'READY',verifiedAt:{not:null},providerAssetId:m.providerAssetId,provider:m.provider,playbackUrl:{not:null}}}},select:{id:true}});
   if(!current)throw new NotFoundException();

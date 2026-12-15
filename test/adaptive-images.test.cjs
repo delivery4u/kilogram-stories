@@ -1,0 +1,86 @@
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {createHmac}=require('node:crypto');
+const ts=require('typescript');
+// Actual policy, playback service and controller; only Nest decorators, Prisma
+// transport and the existing Stream provider are stubbed (no network/DB writes).
+class BadRequestException extends Error{};class NotFoundException extends Error{};class ConflictException extends Error{};class BadGatewayException extends Error{};class HttpException extends Error{};
+const decorator=()=>()=>{};
+const nest={Injectable:decorator,Controller:decorator,Get:decorator,Query:decorator,Header:decorator,Headers:decorator,Param:decorator,Post:decorator,Body:decorator,UseGuards:decorator,BadRequestException,NotFoundException,ConflictException,BadGatewayException,HttpException};
+const config={accountId:'a'.repeat(32),imagesToken:'secret-token',imagesHash:'abcdefgh',imagesSigningKey:'test-signing-key-only',imagesVariant:'original',streamCode:'abcd'};
+let streamCalls=0, providerCalls=0;
+class CloudflareMediaClient{async streamPlaybackToken(){streamCalls++;return 'a.b.c';}}
+const cache=new Map();
+function load(relative){
+ const file=path.resolve(__dirname,'..',relative);
+ if(cache.has(file))return cache.get(file).exports;
+ const compiled=ts.transpileModule(fs.readFileSync(file,'utf8'),{fileName:file,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,experimentalDecorators:true},reportDiagnostics:true});
+ assert.equal(compiled.diagnostics.length,0,file);
+ const module={exports:{}};cache.set(file,module);
+ new Function('module','exports','require',compiled.outputText)(module,module.exports,name=>{
+  if(name==='@nestjs/common')return nest;
+  if(name==='@prisma/client'||name==='../database'||name==='../stories/admin-auth'||name==='../stories/admin.controller')return {};
+  if(name==='./config')return {readMediaConfig:()=>config};
+  if(name==='./cloudflare')return {CloudflareMediaClient};
+  if(name.startsWith('.'))return load(path.resolve(path.dirname(file),name+'.ts'));
+  return require(name);
+ });return module.exports;
+}
+const {imageProfiles,isImageQuality,verifyAdaptiveVariant,createAdaptiveImagePolicy}=load('src/media/adaptive-images.ts');
+const {MediaPlaybackService,signedImageUrl}=load('src/media/playback.ts');
+const {PublicPlaybackController}=load('src/media/playback.controller.ts');
+function answer(p,overrides={}){return {success:true,result:{variant:{id:p.variant,neverRequireSignedURLs:false,options:{width:p.edge,height:p.edge,metadata:'none',fit:'scale-down'},...overrides}}};}
+const response=(data,status=200)=>new Response(JSON.stringify(data),{status});
+const enabled={STORIES_ADAPTIVE_IMAGES_ENABLED:'true'};
+test('closed tier vocabulary, default off and default profile never call provider',async()=>{
+ let calls=0;const policy=createAdaptiveImagePolicy(async()=>{calls++;return true;});
+ for(const q of ['default','economy','premium','hd'])assert.equal(isImageQuality(q),true);
+ for(const q of [null,[],['hd'],'HD','kgstory960','../hd','public','',{},undefined])assert.equal(isImageQuality(q),false);
+ assert.equal(await policy(config,'hd',{}),config);assert.equal(await policy(config,'default',enabled),config);assert.equal(await policy(config,'public',enabled),config);assert.equal(calls,0);
+});
+test('provider must confirm exact private named scale-down variant with no metadata',async()=>{
+ const p=imageProfiles.premium;
+ const ok=await verifyAdaptiveVariant(config,p,async(url,init)=>{
+  assert.equal(url,`https://api.cloudflare.com/client/v4/accounts/${config.accountId}/images/v1/variants/kgstory1280`);
+  assert.equal(init.redirect,'error');assert.equal(init.headers.Authorization,'Bearer '+config.imagesToken);assert.ok(init.signal);return response(answer(p));
+ });assert.equal(ok,true);
+ for(const v of [{neverRequireSignedURLs:true},{neverRequireSignedURLs:undefined},{id:'other'},{options:{fit:'crop',metadata:'none',width:p.edge,height:p.edge}},{options:{fit:'scale-down',metadata:'keep',width:p.edge,height:p.edge}},{options:{fit:'scale-down',metadata:'none',width:1,height:p.edge}}]) assert.equal(await verifyAdaptiveVariant(config,p,async()=>response(answer(p,v))),false);
+ for(const fn of [async()=>response({},403),async()=>new Response('x'.repeat(70000)),async()=>{throw Error('secret');}])assert.equal(await verifyAdaptiveVariant(config,p,fn),false);
+});
+test('coalesces requests, positive and negative cache TTL, failure falls back to original',async()=>{
+ let now=0,calls=0,allow=true;const policy=createAdaptiveImagePolicy(async()=>{calls++;return allow;},()=>now);
+ const results=await Promise.all(Array.from({length:8},()=>policy(config,'economy',enabled)));
+ assert.ok(results.every(x=>x.imagesVariant==='kgstory960'));assert.equal(calls,1);assert.equal(config.imagesVariant,'original');
+ now=299999;assert.equal((await policy(config,'economy',enabled)).imagesVariant,'kgstory960');assert.equal(calls,1);
+ now=300000;allow=false;assert.equal(await policy(config,'economy',enabled),config);assert.equal(calls,2);
+ now=329999;assert.equal(await policy(config,'economy',enabled),config);assert.equal(calls,2);
+ now=330000;allow=true;assert.equal((await policy(config,'economy',enabled)).imagesVariant,'kgstory960');assert.equal(calls,3);
+});
+test('signature binds selected variant path and unchanged expiry',()=>{
+ const exp=Math.floor(Date.now()/1000)+100;
+ for(const p of Object.values(imageProfiles)){
+  const u=new URL(signedImageUrl({...config,imagesVariant:p.variant},'image-id',exp));
+  assert.equal(u.pathname,`/${config.imagesHash}/image-id/${p.variant}`);assert.equal(u.searchParams.get('exp'),String(exp));
+  assert.equal(u.searchParams.get('sig'),createHmac('sha256',config.imagesSigningKey).update(u.pathname+'?exp='+exp).digest('hex'));
+ }
+ assert.notEqual(new URL(signedImageUrl(config,'image-id',exp)).searchParams.get('sig'),new URL(signedImageUrl({...config,imagesVariant:'kgstory960'},'image-id',exp)).searchParams.get('sig'));
+});
+async function withEnv(fn){const keys=['STORIES_ADAPTIVE_IMAGES_ENABLED','STORIES_PUBLIC_FEED_ENABLED'];const old=keys.map(k=>process.env[k]);keys.forEach(k=>process.env[k]='true');try{return await fn();}finally{keys.forEach((k,i)=>old[i]===undefined?delete process.env[k]:process.env[k]=old[i]);}}
+function dbFixture(kind='IMAGE',missingRecheck=false){const queries=[];const expiresAt=new Date(Date.now()+120000);const row={id:'story',revision:4,expiresAt,media:{id:'media',kind,provider:kind==='IMAGE'?'CLOUDFLARE_IMAGES':'CLOUDFLARE_STREAM',providerAssetId:'asset'}};return {queries,row,db:{story:{findFirst:async q=>{queries.push(q);return queries.length===1?row:missingRecheck?null:{id:'story'};}}}};}
+test('public playback uses verified profile, retains visibility fence, and omits extra fields',()=>withEnv(async()=>{
+ const original=global.fetch;global.fetch=async()=>{providerCalls++;return response(answer(imageProfiles.premium));};try{
+  const f=dbFixture();const service=new MediaPlaybackService(f.db);const result=await service.publicPlayback('story','premium');assert.equal(new URL(result.playbackUrl).pathname,'/abcdefgh/asset/kgstory1280');assert.equal(result.kind,'IMAGE');assert.ok(+result.expiresAt<=+f.row.expiresAt);assert.equal(f.queries.length,2);assert.equal(f.queries[0].where.status,'PUBLISHED');assert.equal(f.queries[1].where.revision,4);assert.deepEqual(Object.keys(result).sort(),['expiresAt','kind','playbackUrl']);
+  const rejected=dbFixture('IMAGE',true);await assert.rejects(new MediaPlaybackService(rejected.db).publicPlayback('story','premium'),NotFoundException);
+ }finally{global.fetch=original;}
+}));
+test('default image and video keep original playback contracts without adaptive provider calls',()=>withEnv(async()=>{
+ const before=providerCalls;const f=dbFixture();const image=await new MediaPlaybackService(f.db).publicPlayback('story');assert.equal(new URL(image.playbackUrl).pathname,'/abcdefgh/asset/original');const v=dbFixture('VIDEO');const video=await new MediaPlaybackService(v.db).publicPlayback('story','premium');assert.equal(video.playbackUrl,'https://customer-abcd.cloudflarestream.com/a.b.c/manifest/video.m3u8');assert.equal(providerCalls,before);assert.equal(streamCalls,1);
+}));
+test('controller defaults legacy callers and rejects arbitrary, repeated or malformed quality',()=>withEnv(async()=>{
+ const calls=[];const controller=new PublicPlaybackController({publicPlayback:async(...a)=>{calls.push(a);return {};}});
+ await controller.playback('story');await controller.playback('story','economy');assert.deepEqual(calls,[['story','default'],['story','economy']]);
+ for(const quality of ['kgstory960','../hd',['hd','premium'],null,''])assert.throws(()=>controller.playback('story',quality),BadRequestException);
+ process.env.STORIES_PUBLIC_FEED_ENABLED='false';assert.throws(()=>controller.playback('story','hd'),NotFoundException);
+}));
