@@ -9,7 +9,7 @@ export class StoriesFeedController {
   @Header('X-Robots-Tag','noindex, nofollow')
   feed(@Query('locale') locale: string = 'pl') {
     if (process.env.STORIES_PUBLIC_FEED_ENABLED !== 'true') throw new NotFoundException();
-    if (!['pl','en','ar','ru'].includes(locale)) throw new BadRequestException('Invalid locale');
+    if (!['pl','en','ar','ru','all'].includes(locale)) throw new BadRequestException('Invalid locale');
     return publicFeedAdmission.run(()=>this.core.feed(locale));
   }
 }
