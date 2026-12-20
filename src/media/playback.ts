@@ -32,6 +32,21 @@ export function adminPreviewAllowed(row:{status:string;publishAt:Date|null;expir
 export class MediaPlaybackService{
  private readonly adaptiveImage=createAdaptiveImagePolicy();
  constructor(private readonly db:StoriesDatabase){}
+ private warmTimer?:ReturnType<typeof setInterval>;
+ private warming=false;
+ onModuleInit(){
+  if(process.env.STORIES_ADAPTIVE_WARMUP_ENABLED!=='true')return;
+  const warm=async()=>{
+   if(this.warming||process.env.STORIES_PUBLIC_FEED_ENABLED!=='true'||process.env.STORIES_ADAPTIVE_IMAGES_ENABLED!=='true')return;
+   this.warming=true;
+   try{const config=readMediaConfig(process.env);if(config)await this.adaptiveImage.warm(config);}catch{/* fallback remains available */}finally{this.warming=false;}
+  };
+  void warm();
+  this.warmTimer=setInterval(()=>void warm(),30000);
+  this.warmTimer.unref();
+ }
+ onModuleDestroy(){if(this.warmTimer)clearInterval(this.warmTimer);}
+
  private async sign(config:MediaConfig,kind:'IMAGE'|'VIDEO',id:string,exp:number){
   try{
    if(kind==='IMAGE')return signedImageUrl(config,id,exp);
@@ -57,7 +72,7 @@ export class MediaPlaybackService{
   const config=readMediaConfig(process.env);
   if(!config||process.env.STORIES_PUBLIC_FEED_ENABLED!=='true')throw new NotFoundException();
   const now=new Date();
-  const row=await this.db.story.findFirst({where:{id:storyId,...activeStoryWhere(now)},include:{media:true}});
+  const row=await this.db.story.findFirst({where:{id:storyId,...activeStoryWhere(now)},select:{revision:true,expiresAt:true,media:{select:{id:true,kind:true,provider:true,providerAssetId:true}}}});
   if(!row?.expiresAt||!row.media?.providerAssetId)throw new NotFoundException();
   const m=row.media;
   if(m.provider!==(m.kind==='IMAGE'?'CLOUDFLARE_IMAGES':'CLOUDFLARE_STREAM'))throw new NotFoundException();
