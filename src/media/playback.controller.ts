@@ -1,4 +1,6 @@
-import { BadRequestException, NotFoundException, Body, Controller, Get, Header, Headers, Param, Post, Query, UseGuards } from '@nestjs/common';
+import { performance } from 'node:perf_hooks';
+import type { ServerResponse } from 'node:http';
+import { Res, BadRequestException, NotFoundException, Body, Controller, Get, Header, Headers, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { GatewayGuard } from '../stories/admin-auth';
 import { actor, objectBody, revision } from '../stories/admin.controller';
 import { MediaPlaybackService } from './playback';
@@ -22,10 +24,15 @@ export class PublicPlaybackController{
  @Get(':id/playback')
  @Header('Cache-Control','private, no-store')
  @Header('X-Robots-Tag','noindex, nofollow')
- playback(@Param('id') storyId:string,@Query('quality') quality:unknown='default'){
+ playback(@Param('id') storyId:string,@Query('quality') quality:unknown='default',@Res({passthrough:true}) response?:ServerResponse){
   if(process.env.STORIES_PUBLIC_FEED_ENABLED!=='true')throw new NotFoundException();
   const validId=id(storyId);
   if(!isImageQuality(quality))throw new BadRequestException('Invalid quality');
-  return publicPlaybackAdmission.run(()=>this.service.publicPlayback(validId,quality));
+  const start=performance.now();
+  return publicPlaybackAdmission.run(async()=>{
+   const result=await this.service.publicPlayback(validId,quality);
+   response?.setHeader('Server-Timing',`playback;dur=${(performance.now()-start).toFixed(1)}`);
+   return result;
+  });
  }
 }
