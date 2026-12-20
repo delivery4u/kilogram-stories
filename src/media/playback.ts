@@ -21,6 +21,11 @@ export function publicPlaybackExpiry(expiresAt:Date,now=Date.now()){
  if(exp<=Math.floor(now/1000))throw new NotFoundException();
  return exp;
 }
+// Round down only: grants remain bounded by the original five-minute cap.
+export function publicImageExpiry(expiresAt:Date,now=Date.now(),enabled=process.env.STORIES_STABLE_IMAGE_GRANTS_ENABLED==='true'){
+ const exp=publicPlaybackExpiry(expiresAt,now);
+ return enabled?Math.min(exp,Math.floor((Math.floor(now/1000)+300)/60)*60):exp;
+}
 export function adminPreviewAllowed(row:{status:string;publishAt:Date|null;expiresAt:Date|null;channel:{enabled:boolean};media:{status:string;verifiedAt:Date|null;providerAssetId:string|null}|null},now:Date){
  const m=row.media;
  if(!row.channel.enabled||!m?.verifiedAt||!m.providerAssetId||m.status==='FAILED')return false;
@@ -77,11 +82,11 @@ export class MediaPlaybackService{
   const m=row.media;
   if(m.provider!==(m.kind==='IMAGE'?'CLOUDFLARE_IMAGES':'CLOUDFLARE_STREAM'))throw new NotFoundException();
   const delivery=m.kind==='IMAGE'?await this.adaptiveImage(config,quality):config;
-  const exp=publicPlaybackExpiry(row.expiresAt);
+  const exp=m.kind==='IMAGE'?publicImageExpiry(row.expiresAt):publicPlaybackExpiry(row.expiresAt);
   const playbackUrl=await this.sign(delivery,m.kind,m.providerAssetId!,exp);
   // Recheck after upstream signing, especially for withdrawal or expiry during a Stream request.
   const current=await this.db.story.findFirst({where:{id:storyId,revision:row.revision,...activeStoryWhere(new Date()),media:{is:{id:m.id,status:'READY',verifiedAt:{not:null},providerAssetId:m.providerAssetId,provider:m.provider,playbackUrl:{not:null}}}},select:{id:true}});
-  if(!current)throw new NotFoundException();
+  if(!current||exp<=Math.floor(Date.now()/1000))throw new NotFoundException();
   return {kind:m.kind,playbackUrl,expiresAt:new Date(exp*1000)};
  }
  async confirmReady(actorId:string,storyId:string,revision:number){
