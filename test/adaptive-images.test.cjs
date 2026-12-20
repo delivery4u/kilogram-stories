@@ -8,7 +8,7 @@ const ts=require('typescript');
 // transport and the existing Stream provider are stubbed (no network/DB writes).
 class BadRequestException extends Error{};class NotFoundException extends Error{};class ConflictException extends Error{};class BadGatewayException extends Error{};class HttpException extends Error{};
 const decorator=()=>()=>{};
-const nest={Injectable:decorator,Controller:decorator,Get:decorator,Query:decorator,Header:decorator,Headers:decorator,Param:decorator,Post:decorator,Body:decorator,UseGuards:decorator,BadRequestException,NotFoundException,ConflictException,BadGatewayException,HttpException};
+const nest={Res:decorator,Injectable:decorator,Controller:decorator,Get:decorator,Query:decorator,Header:decorator,Headers:decorator,Param:decorator,Post:decorator,Body:decorator,UseGuards:decorator,BadRequestException,NotFoundException,ConflictException,BadGatewayException,HttpException};
 const config={accountId:'a'.repeat(32),imagesToken:'secret-token',imagesHash:'abcdefgh',imagesSigningKey:'test-signing-key-only',imagesVariant:'original',streamCode:'abcd'};
 let streamCalls=0, providerCalls=0;
 class CloudflareMediaClient{async streamPlaybackToken(){streamCalls++;return 'a.b.c';}}
@@ -125,3 +125,10 @@ test('stable expiry produces identical signed URL for same asset and variant',()
  assert.equal(signedImageUrl(config,'asset',a),signedImageUrl(config,'asset',b));
  assert.notEqual(signedImageUrl(config,'asset',a),signedImageUrl({...config,imagesVariant:'kgstory960'},'asset',b));
 });
+
+test('playback timing header preserves response contract',()=>withEnv(async()=>{
+ const headers={};const payload={kind:'IMAGE'};
+ const controller=new PublicPlaybackController({publicPlayback:async()=>payload});
+ assert.equal(await controller.playback('story','default',{setHeader:(k,v)=>headers[k]=v}),payload);
+ assert.match(headers['Server-Timing'],/^playback;dur=\d+\.\d$/);
+}));
