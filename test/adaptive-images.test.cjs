@@ -8,7 +8,7 @@ const ts=require('typescript');
 // transport and the existing Stream provider are stubbed (no network/DB writes).
 class BadRequestException extends Error{};class NotFoundException extends Error{};class ConflictException extends Error{};class BadGatewayException extends Error{};class HttpException extends Error{};
 const decorator=()=>()=>{};
-const nest={Injectable:decorator,Controller:decorator,Get:decorator,Query:decorator,Header:decorator,Headers:decorator,Param:decorator,Post:decorator,Body:decorator,UseGuards:decorator,BadRequestException,NotFoundException,ConflictException,BadGatewayException,HttpException};
+const nest={Res:decorator,Injectable:decorator,Controller:decorator,Get:decorator,Query:decorator,Header:decorator,Headers:decorator,Param:decorator,Post:decorator,Body:decorator,UseGuards:decorator,BadRequestException,NotFoundException,ConflictException,BadGatewayException,HttpException};
 const config={accountId:'a'.repeat(32),imagesToken:'secret-token',imagesHash:'abcdefgh',imagesSigningKey:'test-signing-key-only',imagesVariant:'original',streamCode:'abcd'};
 let streamCalls=0, providerCalls=0;
 class CloudflareMediaClient{async streamPlaybackToken(){streamCalls++;return 'a.b.c';}}
@@ -29,7 +29,7 @@ function load(relative){
  });return module.exports;
 }
 const {imageProfiles,isImageQuality,verifyAdaptiveVariant,createAdaptiveImagePolicy}=load('src/media/adaptive-images.ts');
-const {MediaPlaybackService,signedImageUrl}=load('src/media/playback.ts');
+const {MediaPlaybackService,signedImageUrl,publicImageExpiry}=load('src/media/playback.ts');
 const {PublicPlaybackController}=load('src/media/playback.controller.ts');
 function answer(p,overrides={}){return {success:true,result:{variant:{id:p.variant,neverRequireSignedURLs:false,options:{width:p.edge,height:p.edge,metadata:'none',fit:'scale-down'},...overrides}}};}
 const response=(data,status=200)=>new Response(JSON.stringify(data),{status});
@@ -103,3 +103,32 @@ test('failed warm refresh immediately falls back to original signed profile',asy
  now=270000;allow=true;await policy.warm(config,enabled);
  assert.equal((await policy(config,'premium',enabled)).imagesVariant,'kgstory1280');
 });
+
+test('stable image grants share expiry within a minute without extending lifetime',()=>{
+ const now=1800000001000, end=new Date(now+900000);
+ const a=publicImageExpiry(end,now,true);
+ assert.equal(a,publicImageExpiry(end,now+58000,true));
+ assert.equal(publicImageExpiry(end,now+59000,true),a+60);
+ assert.ok(a<=Math.floor(now/1000)+300);
+ assert.ok(a>=Math.floor(now/1000)+241);
+ assert.equal(publicImageExpiry(end,now,false),Math.floor(now/1000)+300);
+});
+test('stable expiry respects exact story expiry and rejects expired stories',()=>{
+ const now=1800000001000,end=new Date(now+12000);
+ assert.equal(publicImageExpiry(end,now,true),Math.floor(+end/1000));
+ assert.throws(()=>publicImageExpiry(new Date(now),now,true),NotFoundException);
+});
+test('stable expiry produces identical signed URL for same asset and variant',()=>{
+ const now=Date.now(),end=new Date(now+900000);
+ const start=Math.floor(now/60000)*60000;
+ const a=publicImageExpiry(end,start,true),b=publicImageExpiry(end,start+59000,true);
+ assert.equal(signedImageUrl(config,'asset',a),signedImageUrl(config,'asset',b));
+ assert.notEqual(signedImageUrl(config,'asset',a),signedImageUrl({...config,imagesVariant:'kgstory960'},'asset',b));
+});
+
+test('playback timing header preserves response contract',()=>withEnv(async()=>{
+ const headers={};const payload={kind:'IMAGE'};
+ const controller=new PublicPlaybackController({publicPlayback:async()=>payload});
+ assert.equal(await controller.playback('story','default',{setHeader:(k,v)=>headers[k]=v}),payload);
+ assert.match(headers['Server-Timing'],/^playback;dur=\d+\.\d$/);
+}));
