@@ -11,7 +11,7 @@ class NotFoundException extends Error {}
 class ConflictException extends Error {}
 class HttpException extends Error {}
 const decorator=()=>()=>{};
-const nest={Injectable:decorator,Controller:decorator,Get:decorator,Query:decorator,Header:decorator,BadRequestException,NotFoundException,ConflictException,HttpException};
+const nest={Res:decorator,Injectable:decorator,Controller:decorator,Get:decorator,Query:decorator,Header:decorator,BadRequestException,NotFoundException,ConflictException,HttpException};
 const cache=new Map();
 function load(relative){
  const file=path.resolve(__dirname,'..',relative);
@@ -71,4 +71,30 @@ test('global feed remains gated by the public feed flag and strict controller va
 test('listing targets disabled retains the neutral-only policy in global feed',()=>flag('STORIES_LISTING_TARGETS_ENABLED','false',async()=>{
  const {core,calls}=fixture([{...activeRow('pl','neutral'),targetKind:null,targetId:null}]);
  const result=await core.feed('all',now);assert.equal(calls[0].where.targetKind,null);assert.equal(calls[0].where.targetId,null);assert.equal(result.items[0].cta,undefined);
+}));
+
+test('single flight shares only concurrent identical scope reads and never caches completed results',()=>flag('STORIES_PUBLIC_FEED_ENABLED','true',()=>flag('STORIES_FEED_SINGLE_FLIGHT_ENABLED','true',async()=>{
+ let calls=0,release;
+ const gate=new Promise(resolve=>{release=resolve;});
+ const controller=new StoriesFeedController({feed:async()=>{calls++;await gate;return {items:[]};}});
+ const a=controller.feed('all'),b=controller.feed('all'),c=controller.feed('pl');
+ assert.equal(calls,2);release();await Promise.all([a,b,c]);
+ await controller.feed('all');assert.equal(calls,3);
+})));
+test('single flight clears rejected reads and preserves timing header',()=>flag('STORIES_PUBLIC_FEED_ENABLED','true',()=>flag('STORIES_FEED_SINGLE_FLIGHT_ENABLED','true',async()=>{
+ let calls=0;const headers={};
+ const controller=new StoriesFeedController({feed:async()=>{if(++calls===1)throw Error('db');return {items:[]};}});
+ await assert.rejects(controller.feed('all'),/db/);
+ await controller.feed('all',{setHeader:(k,v)=>headers[k]=v});
+ assert.equal(calls,2);assert.match(headers['Server-Timing'],/^feed;dur=\d+\.\d$/);
+})));
+test('single flight defaults off and isolates listing policy',()=>flag('STORIES_PUBLIC_FEED_ENABLED','true',async()=>{
+ let calls=0;const controller=new StoriesFeedController({feed:async()=>{calls++;return {items:[]};}});
+ await flag('STORIES_FEED_SINGLE_FLIGHT_ENABLED','false',async()=>{await Promise.all([controller.feed('all'),controller.feed('all')]);});
+ assert.equal(calls,2);
+ await flag('STORIES_FEED_SINGLE_FLIGHT_ENABLED','true',()=>flag('STORIES_LISTING_TARGETS_ENABLED','false',async()=>{
+ const a=controller.feed('all');
+ await flag('STORIES_LISTING_TARGETS_ENABLED','true',async()=>{await controller.feed('all');});
+ await a;
+ }));assert.equal(calls,4);
 }));
