@@ -36,7 +36,7 @@ export async function verifyAdaptiveVariant(config:MediaConfig,profile:typeof im
 // degrade to the existing signed variant rather than making Stories unavailable.
 export function createAdaptiveImagePolicy(verify=verifyAdaptiveVariant,clock=Date.now){
  const cache=new Map<keyof typeof imageProfiles,{account:string;until:number;pending:Promise<boolean>}>();
- return async (config:MediaConfig,quality:ImageQuality,env:NodeJS.ProcessEnv=process.env):Promise<MediaConfig>=>{
+ const policy=async (config:MediaConfig,quality:ImageQuality,env:NodeJS.ProcessEnv=process.env):Promise<MediaConfig>=>{
   if(env.STORIES_ADAPTIVE_IMAGES_ENABLED!=='true'||quality==='default'||!isImageQuality(quality))return config;
   const profile=imageProfiles[quality];
   const account=config.accountId+':'+config.imagesHash;
@@ -48,4 +48,19 @@ export function createAdaptiveImagePolicy(verify=verifyAdaptiveVariant,clock=Dat
   }
   return await entry.pending?{...config,imagesVariant:profile.variant}:config;
  };
+ // Refresh before the hard TTL, without extending trust in an expired verification.
+ const warm=async (config:MediaConfig,env:NodeJS.ProcessEnv=process.env)=>{
+  if(env.STORIES_ADAPTIVE_IMAGES_ENABLED!=='true')return;
+  const account=config.accountId+':'+config.imagesHash;
+  await Promise.all((Object.keys(imageProfiles) as (keyof typeof imageProfiles)[]).map(async quality=>{
+   const entry=cache.get(quality);
+   if(entry?.account===account&&entry.until!==Infinity&&entry.until>clock()&&entry.until-clock()<=60000){
+    // Keep the existing verification until its original deadline. A separate
+    // refresh is coalesced by the warmup caller, and replaces it on completion.
+    const ok=await verify(config,imageProfiles[quality]).catch(()=>false);
+    if(cache.get(quality)===entry)cache.set(quality,{account,until:clock()+(ok?300000:30000),pending:Promise.resolve(ok)});
+   }else await policy(config,quality,env);
+  }));
+ };
+ return Object.assign(policy,{warm});
 }

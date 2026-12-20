@@ -84,3 +84,22 @@ test('controller defaults legacy callers and rejects arbitrary, repeated or malf
  for(const quality of ['kgstory960','../hd',['hd','premium'],null,''])assert.throws(()=>controller.playback('story',quality),BadRequestException);
  process.env.STORIES_PUBLIC_FEED_ENABLED='false';assert.throws(()=>controller.playback('story','hd'),NotFoundException);
 }));
+
+test('warmup verifies three profiles and refreshes before hard expiry',async()=>{
+ let now=0,calls=0;
+ const policy=createAdaptiveImagePolicy(async()=>{calls++;return true;},()=>now);
+ await policy.warm(config,{});assert.equal(calls,0);
+ await policy.warm(config,enabled);assert.equal(calls,3);
+ now=230000;await policy.warm(config,enabled);assert.equal(calls,3);
+ now=240000;await policy.warm(config,enabled);assert.equal(calls,6);
+ now=300000;assert.equal((await policy(config,'hd',enabled)).imagesVariant,'kgstory1920');assert.equal(calls,6);
+});
+test('failed warm refresh immediately falls back to original signed profile',async()=>{
+ let now=0,allow=true;
+ const policy=createAdaptiveImagePolicy(async()=>allow,()=>now);
+ await policy.warm(config,enabled);
+ now=240000;allow=false;await policy.warm(config,enabled);
+ assert.equal(await policy(config,'premium',enabled),config);
+ now=270000;allow=true;await policy.warm(config,enabled);
+ assert.equal((await policy(config,'premium',enabled)).imagesVariant,'kgstory1280');
+});
