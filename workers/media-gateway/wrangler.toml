@@ -1,0 +1,15 @@
+# Foundation only. No routes, bindings, account selection or deploy workflow.
+name = "kilogram-stories-media"
+main = "src/index.ts"
+compatibility_date = "2026-12-21"
+workers_dev = false
+preview_urls = false
+
+[vars]
+STORIES_MEDIA_GATEWAY_ENABLED = "false"
+STORIES_MEDIA_GATEWAY_HOSTNAME = "stories-media.kilogram.info"
+STORIES_MEDIA_CACHE_GENERATION = "v1"
+
+# Avoid request URL logging (grants are bearer credentials).
+[observability]
+enabled = false
