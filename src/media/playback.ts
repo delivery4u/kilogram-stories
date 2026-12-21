@@ -44,7 +44,7 @@ export class MediaPlaybackService{
   const warm=async()=>{
    if(this.warming||process.env.STORIES_PUBLIC_FEED_ENABLED!=='true'||process.env.STORIES_ADAPTIVE_IMAGES_ENABLED!=='true')return;
    this.warming=true;
-   try{const config=readMediaConfig(process.env);if(config)await this.adaptiveImage.warm(config);}catch{/* fallback remains available */}finally{this.warming=false;}
+   try{const config=readMediaConfig(process.env);if(config)await this.adaptiveImage.warm(config);}catch{/* public image delivery remains fail closed */}finally{this.warming=false;}
   };
   void warm();
   this.warmTimer=setInterval(()=>void warm(),30000);
@@ -68,7 +68,8 @@ export class MediaPlaybackService{
   const m=row.media;
   if(m.provider!==(m.kind==='IMAGE'?'CLOUDFLARE_IMAGES':'CLOUDFLARE_STREAM'))throw new NotFoundException();
   const exp=row.status==='PUBLISHED'?publicPlaybackExpiry(row.expiresAt!,now.getTime()):Math.floor(now.getTime()/1000)+300;
-  const playbackUrl=await this.sign(config,m.kind,m.providerAssetId!,exp);
+  const delivery=m.kind==='IMAGE'?await this.adaptiveImage(config,'default'):config;
+  const playbackUrl=await this.sign(delivery,m.kind,m.providerAssetId!,exp);
   const current=await this.db.story.findUnique({where:{id:storyId},include:{media:true,channel:true}});
   if(!current||current.revision!==row.revision||current.media?.providerAssetId!==m.providerAssetId||!adminPreviewAllowed(current,new Date()))throw new NotFoundException();
   return {kind:m.kind,playbackUrl,expiresAt:new Date(exp*1000)};
@@ -101,7 +102,7 @@ export class MediaPlaybackService{
   if(inspected.state!=='READY')throw new ConflictException('Provider not ready');
   // Optional dimensions are obtained from trusted provider data, never from client declarations.
   const dimensions=m.kind==='IMAGE'
-   ?await readDeliveredImageDimensions(signedImageUrl(config,m.providerAssetId!,Math.floor(Date.now()/1000)+60))
+   ?await readDeliveredImageDimensions(signedImageUrl(await this.adaptiveImage(config,'default'),m.providerAssetId!,Math.floor(Date.now()/1000)+60))
    :validDimensions(inspected.width,inspected.height);
   // No signed URL persisted. The existing playbackUrl column holds only our relative resolver path.
   const playbackUrl='/api/v1/stories/'+storyId+'/playback';
