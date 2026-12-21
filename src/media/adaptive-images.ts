@@ -1,3 +1,4 @@
+import { BadGatewayException } from '@nestjs/common';
 import type { MediaConfig } from './config';
 
 // A client selects only a quality tier, never a provider variant or URL.
@@ -32,21 +33,22 @@ export async function verifyAdaptiveVariant(config:MediaConfig,profile:typeof im
 }
 
 // At most three entries per service instance; coalesce simultaneous requests.
-// No management API call on default/video or on a cached verification. Failures
-// degrade to the existing signed variant rather than making Stories unavailable.
+// Default shares HD verification. Never fall back to the legacy signed variant.
 export function createAdaptiveImagePolicy(verify=verifyAdaptiveVariant,clock=Date.now){
  const cache=new Map<keyof typeof imageProfiles,{account:string;until:number;pending:Promise<boolean>}>();
  const policy=async (config:MediaConfig,quality:ImageQuality,env:NodeJS.ProcessEnv=process.env):Promise<MediaConfig>=>{
-  if(env.STORIES_ADAPTIVE_IMAGES_ENABLED!=='true'||quality==='default'||!isImageQuality(quality))return config;
-  const profile=imageProfiles[quality];
+  if(env.STORIES_ADAPTIVE_IMAGES_ENABLED!=='true'||!isImageQuality(quality))throw new BadGatewayException('Media playback unavailable');
+  const tier=quality==='default'?'hd':quality;
+  const profile=imageProfiles[tier];
   const account=config.accountId+':'+config.imagesHash;
-  let entry=cache.get(quality);
+  let entry=cache.get(tier);
   if(!entry||entry.account!==account||entry.until<=clock()){
    const fresh={account,until:Infinity,pending:Promise.resolve(false)};
    fresh.pending=Promise.resolve().then(()=>verify(config,profile)).catch(()=>false).then(ok=>{fresh.until=clock()+(ok?300000:30000);return ok;});
-   entry=fresh;cache.set(quality,fresh);
+   entry=fresh;cache.set(tier,fresh);
   }
-  return await entry.pending?{...config,imagesVariant:profile.variant}:config;
+  if(!await entry.pending)throw new BadGatewayException('Media playback unavailable');
+  return {...config,imagesVariant:profile.variant};
  };
  // Refresh before the hard TTL, without extending trust in an expired verification.
  const warm=async (config:MediaConfig,env:NodeJS.ProcessEnv=process.env)=>{
@@ -59,7 +61,7 @@ export function createAdaptiveImagePolicy(verify=verifyAdaptiveVariant,clock=Dat
     // refresh is coalesced by the warmup caller, and replaces it on completion.
     const ok=await verify(config,imageProfiles[quality]).catch(()=>false);
     if(cache.get(quality)===entry)cache.set(quality,{account,until:clock()+(ok?300000:30000),pending:Promise.resolve(ok)});
-   }else await policy(config,quality,env);
+   }else await policy(config,quality,env).catch(()=>undefined);
   }));
  };
  return Object.assign(policy,{warm});
