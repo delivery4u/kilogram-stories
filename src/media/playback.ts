@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto';
+import { gatewayImageUrl } from './gateway-signing';
 import { BadGatewayException, Injectable, NotFoundException, ConflictException } from '@nestjs/common';
 import { StoriesDatabase } from '../database';
 import { MediaConfig, readMediaConfig } from './config';
@@ -54,7 +55,7 @@ export class MediaPlaybackService{
 
  private async sign(config:MediaConfig,kind:'IMAGE'|'VIDEO',id:string,exp:number){
   try{
-   if(kind==='IMAGE')return signedImageUrl(config,id,exp);
+   if(kind==='IMAGE')return gatewayImageUrl(id,config.imagesVariant,exp)??signedImageUrl(config,id,exp);
    const token=await new CloudflareMediaClient(config).streamPlaybackToken(id,exp);
    return 'https://customer-'+config.streamCode+'.cloudflarestream.com/'+token+'/manifest/video.m3u8';
   }catch{throw new BadGatewayException('Media playback unavailable');}
@@ -71,7 +72,7 @@ export class MediaPlaybackService{
   const delivery=m.kind==='IMAGE'?await this.adaptiveImage(config,'default'):config;
   const playbackUrl=await this.sign(delivery,m.kind,m.providerAssetId!,exp);
   const current=await this.db.story.findUnique({where:{id:storyId},include:{media:true,channel:true}});
-  if(!current||current.revision!==row.revision||current.media?.providerAssetId!==m.providerAssetId||!adminPreviewAllowed(current,new Date()))throw new NotFoundException();
+  if(!current||exp<=Math.floor(Date.now()/1000)||current.revision!==row.revision||current.media?.providerAssetId!==m.providerAssetId||!adminPreviewAllowed(current,new Date()))throw new NotFoundException();
   return {kind:m.kind,playbackUrl,expiresAt:new Date(exp*1000)};
  }
  async publicPlayback(storyId:string,quality:ImageQuality='default'){
