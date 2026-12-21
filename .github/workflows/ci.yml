@@ -30,6 +30,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm test
+      - run: npm run test:media-gateway
       - run: npm run prisma:deploy
       - run: |
           npm start > /tmp/stories.log 2>&1 &
