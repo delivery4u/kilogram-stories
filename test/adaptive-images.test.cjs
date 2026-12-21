@@ -34,11 +34,11 @@ const {PublicPlaybackController}=load('src/media/playback.controller.ts');
 function answer(p,overrides={}){return {success:true,result:{variant:{id:p.variant,neverRequireSignedURLs:false,options:{width:p.edge,height:p.edge,metadata:'none',fit:'scale-down'},...overrides}}};}
 const response=(data,status=200)=>new Response(JSON.stringify(data),{status});
 const enabled={STORIES_ADAPTIVE_IMAGES_ENABLED:'true'};
-test('closed tier vocabulary, default off and default profile never call provider',async()=>{
+test('closed tier vocabulary, disabled policy fails closed and default shares HD',async()=>{
  let calls=0;const policy=createAdaptiveImagePolicy(async()=>{calls++;return true;});
  for(const q of ['default','economy','premium','hd'])assert.equal(isImageQuality(q),true);
  for(const q of [null,[],['hd'],'HD','kgstory960','../hd','public','',{},undefined])assert.equal(isImageQuality(q),false);
- assert.equal(await policy(config,'hd',{}),config);assert.equal(await policy(config,'default',enabled),config);assert.equal(await policy(config,'public',enabled),config);assert.equal(calls,0);
+ await assert.rejects(policy(config,'hd',{}),BadGatewayException);await assert.rejects(policy(config,'public',enabled),BadGatewayException);assert.equal(calls,0);assert.equal((await policy(config,'default',enabled)).imagesVariant,'kgstory1920');assert.equal((await policy(config,'hd',enabled)).imagesVariant,'kgstory1920');assert.equal(calls,1);
 });
 test('provider must confirm exact private named scale-down variant with no metadata',async()=>{
  const p=imageProfiles.premium;
@@ -49,13 +49,13 @@ test('provider must confirm exact private named scale-down variant with no metad
  for(const v of [{neverRequireSignedURLs:true},{neverRequireSignedURLs:undefined},{id:'other'},{options:{fit:'crop',metadata:'none',width:p.edge,height:p.edge}},{options:{fit:'scale-down',metadata:'keep',width:p.edge,height:p.edge}},{options:{fit:'scale-down',metadata:'none',width:1,height:p.edge}}]) assert.equal(await verifyAdaptiveVariant(config,p,async()=>response(answer(p,v))),false);
  for(const fn of [async()=>response({},403),async()=>new Response('x'.repeat(70000)),async()=>{throw Error('secret');}])assert.equal(await verifyAdaptiveVariant(config,p,fn),false);
 });
-test('coalesces requests, positive and negative cache TTL, failure falls back to original',async()=>{
+test('coalesces requests, positive and negative cache TTL, failure denies delivery',async()=>{
  let now=0,calls=0,allow=true;const policy=createAdaptiveImagePolicy(async()=>{calls++;return allow;},()=>now);
  const results=await Promise.all(Array.from({length:8},()=>policy(config,'economy',enabled)));
  assert.ok(results.every(x=>x.imagesVariant==='kgstory960'));assert.equal(calls,1);assert.equal(config.imagesVariant,'original');
  now=299999;assert.equal((await policy(config,'economy',enabled)).imagesVariant,'kgstory960');assert.equal(calls,1);
- now=300000;allow=false;assert.equal(await policy(config,'economy',enabled),config);assert.equal(calls,2);
- now=329999;assert.equal(await policy(config,'economy',enabled),config);assert.equal(calls,2);
+ now=300000;allow=false;await assert.rejects(policy(config,'economy',enabled),BadGatewayException);assert.equal(calls,2);
+ now=329999;await assert.rejects(policy(config,'economy',enabled),BadGatewayException);assert.equal(calls,2);
  now=330000;allow=true;assert.equal((await policy(config,'economy',enabled)).imagesVariant,'kgstory960');assert.equal(calls,3);
 });
 test('signature binds selected variant path and unchanged expiry',()=>{
@@ -75,8 +75,8 @@ test('public playback uses verified profile, retains visibility fence, and omits
   const rejected=dbFixture('IMAGE',true);await assert.rejects(new MediaPlaybackService(rejected.db).publicPlayback('story','premium'),NotFoundException);
  }finally{global.fetch=original;}
 }));
-test('default image and video keep original playback contracts without adaptive provider calls',()=>withEnv(async()=>{
- const before=providerCalls;const f=dbFixture();const image=await new MediaPlaybackService(f.db).publicPlayback('story');assert.equal(new URL(image.playbackUrl).pathname,'/abcdefgh/asset/original');const v=dbFixture('VIDEO');const video=await new MediaPlaybackService(v.db).publicPlayback('story','premium');assert.equal(video.playbackUrl,'https://customer-abcd.cloudflarestream.com/a.b.c/manifest/video.m3u8');assert.equal(providerCalls,before);assert.equal(streamCalls,1);
+test('default image uses verified HD and video bypasses adaptive provider',()=>withEnv(async()=>{
+ const original=global.fetch;let calls=0;global.fetch=async()=>{calls++;return response(answer(imageProfiles.hd));};try{const f=dbFixture();const image=await new MediaPlaybackService(f.db).publicPlayback('story');assert.equal(new URL(image.playbackUrl).pathname,'/abcdefgh/asset/kgstory1920');const v=dbFixture('VIDEO');const video=await new MediaPlaybackService(v.db).publicPlayback('story','premium');assert.equal(video.playbackUrl,'https://customer-abcd.cloudflarestream.com/a.b.c/manifest/video.m3u8');assert.equal(calls,1);assert.equal(streamCalls,1);}finally{global.fetch=original;}
 }));
 test('controller defaults legacy callers and rejects arbitrary, repeated or malformed quality',()=>withEnv(async()=>{
  const calls=[];const controller=new PublicPlaybackController({publicPlayback:async(...a)=>{calls.push(a);return {};}});
@@ -94,12 +94,12 @@ test('warmup verifies three profiles and refreshes before hard expiry',async()=>
  now=240000;await policy.warm(config,enabled);assert.equal(calls,6);
  now=300000;assert.equal((await policy(config,'hd',enabled)).imagesVariant,'kgstory1920');assert.equal(calls,6);
 });
-test('failed warm refresh immediately falls back to original signed profile',async()=>{
+test('failed warm refresh immediately denies delivery',async()=>{
  let now=0,allow=true;
  const policy=createAdaptiveImagePolicy(async()=>allow,()=>now);
  await policy.warm(config,enabled);
  now=240000;allow=false;await policy.warm(config,enabled);
- assert.equal(await policy(config,'premium',enabled),config);
+ await assert.rejects(policy(config,'premium',enabled),BadGatewayException);
  now=270000;allow=true;await policy.warm(config,enabled);
  assert.equal((await policy(config,'premium',enabled)).imagesVariant,'kgstory1280');
 });
@@ -131,4 +131,10 @@ test('playback timing header preserves response contract',()=>withEnv(async()=>{
  const controller=new PublicPlaybackController({publicPlayback:async()=>payload});
  assert.equal(await controller.playback('story','default',{setHeader:(k,v)=>headers[k]=v}),payload);
  assert.match(headers['Server-Timing'],/^playback;dur=\d+\.\d$/);
+}));
+
+test('all public image tiers fail closed on provider failure',()=>withEnv(async()=>{
+ const original=global.fetch;global.fetch=async()=>response({},503);try{
+ for(const q of ['default','economy','premium','hd']){const f=dbFixture();await assert.rejects(new MediaPlaybackService(f.db).publicPlayback('story',q),BadGatewayException);assert.equal(f.queries.length,1);}
+ }finally{global.fetch=original;}
 }));
