@@ -1,6 +1,8 @@
 import { createGateway, type MediaCache } from './gateway';
+import { createHostedImagesOrigin, type HostedImagesBinding } from './hosted-images';
 
 interface Env {
+  IMAGES?: HostedImagesBinding;
   STORIES_MEDIA_GATEWAY_ENABLED?: string;
   STORIES_MEDIA_GATEWAY_HOSTNAME?: string;
   STORIES_MEDIA_GATEWAY_SIGNING_KEY?: string;
@@ -14,8 +16,9 @@ type WorkerCacheStorage = CacheStorage & {default?: MediaCache};
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    const enabled = env.STORIES_MEDIA_GATEWAY_ENABLED === 'true';
     return createGateway({
-      enabled: env.STORIES_MEDIA_GATEWAY_ENABLED === 'true',
+      enabled,
       config: {
         hostname: env.STORIES_MEDIA_GATEWAY_HOSTNAME ?? '',
         signingKeyHex: env.STORIES_MEDIA_GATEWAY_SIGNING_KEY ?? '',
@@ -23,9 +26,8 @@ export default {
         imagesAccountHash: env.STORIES_MEDIA_IMAGES_ACCOUNT_HASH ?? '',
       },
       cache: (globalThis.caches as WorkerCacheStorage | undefined)?.default ?? null,
-      // Deliberately unavailable, even if enabled. FIX.4B.1B wires the
-      // authenticated Hosted Images adapter after account verification.
-      origin: null,
+      // Missing/incompatible binding fails closed. No access while disabled.
+      origin: enabled ? createHostedImagesOrigin(env.IMAGES) : null,
       telemetry: event => console.info('stories_media_gateway', event),
     })(request);
   },
