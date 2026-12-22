@@ -67,7 +67,12 @@ test('signature binds selected variant path and unchanged expiry',()=>{
  }
  assert.notEqual(new URL(signedImageUrl(config,'image-id',exp)).searchParams.get('sig'),new URL(signedImageUrl({...config,imagesVariant:'kgstory960'},'image-id',exp)).searchParams.get('sig'));
 });
-async function withEnv(fn){const keys=['STORIES_ADAPTIVE_IMAGES_ENABLED','STORIES_PUBLIC_FEED_ENABLED'];const old=keys.map(k=>process.env[k]);keys.forEach(k=>process.env[k]='true');try{return await fn();}finally{keys.forEach((k,i)=>old[i]===undefined?delete process.env[k]:process.env[k]=old[i]);}}
+async function withEnv(fn){
+ const settings={STORIES_ADAPTIVE_IMAGES_ENABLED:'true',STORIES_PUBLIC_FEED_ENABLED:'true',STORIES_MEDIA_GATEWAY_SIGNING_ENABLED:'false',STORIES_MEDIA_GATEWAY_ADMIN_PREVIEW_ENABLED:'false',STORIES_MEDIA_GATEWAY_HOSTNAME:'stories-media.kilogram.info',STORIES_MEDIA_GATEWAY_SIGNING_KEY:'ab'.repeat(32)};
+ const old=Object.keys(settings).map(k=>[k,process.env[k]]);
+ Object.assign(process.env,settings);
+ try{return await fn();}finally{for(const [k,v] of old)v===undefined?delete process.env[k]:process.env[k]=v;}
+}
 function dbFixture(kind='IMAGE',missingRecheck=false){const queries=[];const expiresAt=new Date(Date.now()+120000);const row={id:'story',revision:4,expiresAt,media:{id:'media',kind,provider:kind==='IMAGE'?'CLOUDFLARE_IMAGES':'CLOUDFLARE_STREAM',providerAssetId:'asset'}};return {queries,row,db:{story:{findFirst:async q=>{queries.push(q);return queries.length===1?row:missingRecheck?null:{id:'story'};}}}};}
 test('public playback uses verified profile, retains visibility fence, and omits extra fields',()=>withEnv(async()=>{
  const original=global.fetch;global.fetch=async()=>{providerCalls++;return response(answer(imageProfiles.premium));};try{
@@ -80,8 +85,10 @@ test('default image uses verified HD and video bypasses adaptive provider',()=>w
 }));
 test('controller defaults legacy callers and rejects arbitrary, repeated or malformed quality',()=>withEnv(async()=>{
  const calls=[];const controller=new PublicPlaybackController({publicPlayback:async(...a)=>{calls.push(a);return {};}});
- await controller.playback('story');await controller.playback('story','economy');assert.deepEqual(calls,[['story','default'],['story','economy']]);
+ await controller.playback('story');await controller.playback('story','economy');await controller.playback('story','premium',undefined,'gateway-v1');await controller.playback('story','hd',undefined,'legacy');assert.deepEqual(calls,[['story','default','legacy'],['story','economy','legacy'],['story','premium','gateway-v1'],['story','hd','legacy']]);
  for(const quality of ['kgstory960','../hd',['hd','premium'],null,''])assert.throws(()=>controller.playback('story',quality),BadRequestException);
+ for(const d of ['','GATEWAY-V1','gateway-v2','https://evil.example',null,[],['gateway-v1'],['legacy','gateway-v1'],{},true])assert.throws(()=>controller.playback('story','hd',undefined,d),BadRequestException);
+ assert.equal(calls.length,4);
  process.env.STORIES_PUBLIC_FEED_ENABLED='false';assert.throws(()=>controller.playback('story','hd'),NotFoundException);
 }));
 
@@ -136,5 +143,94 @@ test('playback timing header preserves response contract',()=>withEnv(async()=>{
 test('all public image tiers fail closed on provider failure',()=>withEnv(async()=>{
  const original=global.fetch;global.fetch=async()=>response({},503);try{
  for(const q of ['default','economy','premium','hd']){const f=dbFixture();await assert.rejects(new MediaPlaybackService(f.db).publicPlayback('story',q),BadGatewayException);assert.equal(f.queries.length,1);}
+ }finally{global.fetch=original;}
+}));
+
+function previewFixture(kind='IMAGE',invalidRecheck=false){
+ const queries=[];
+ const row={id:'story',status:'DRAFT',revision:4,channel:{enabled:true},media:{id:'media',status:'PENDING',verifiedAt:new Date(),kind,provider:kind==='IMAGE'?'CLOUDFLARE_IMAGES':'CLOUDFLARE_STREAM',providerAssetId:'asset'}};
+ return {queries,row,db:{story:{findUnique:async q=>{queries.push(q);return queries.length===2&&invalidRecheck?{...row,revision:5}:row;}}}};
+}
+const gatewayHost='stories-media.kilogram.info',legacyHost='imagedelivery.net';
+async function usingProvider(fn){
+ const original=global.fetch;
+ global.fetch=async url=>{
+  const variant=Object.values(imageProfiles).find(p=>String(url).endsWith('/'+p.variant));
+  assert.ok(variant);
+  return response(answer(variant));
+ };
+ try{return await fn();}finally{global.fetch=original;}
+}
+test('compatibility rollout: master off, legacy clients unaffected even when master on, all opt-in tiers sign exactly',()=>withEnv(()=>usingProvider(async()=>{
+ for(const flag of [undefined,'false','true']){
+  if(flag===undefined)delete process.env.STORIES_MEDIA_GATEWAY_SIGNING_ENABLED;else process.env.STORIES_MEDIA_GATEWAY_SIGNING_ENABLED=flag;
+  for(const tier of ['default','economy','premium','hd']){
+   const variant=imageProfiles[tier==='default'?'hd':tier].variant;
+   for(const capability of [undefined,'legacy','gateway-v1']){
+    const f=dbFixture();
+    const result=await new MediaPlaybackService(f.db).publicPlayback('story',tier,capability);
+    const url=new URL(result.playbackUrl);
+    const gateway=flag==='true'&&capability==='gateway-v1';
+    assert.equal(url.hostname,gateway?gatewayHost:legacyHost);
+    assert.equal(url.pathname,gateway?'/v1/image/asset/'+variant:'/abcdefgh/asset/'+variant);
+    const exp=+url.searchParams.get('exp');
+    assert.equal(+result.expiresAt,exp*1000);
+    assert.ok(+result.expiresAt<=+f.row.expiresAt);
+    assert.ok(exp<=Math.floor(Date.now()/1000)+300);
+    assert.equal(f.queries.length,2);
+    if(gateway){
+     const mac=createHmac('sha256',Buffer.from(process.env.STORIES_MEDIA_GATEWAY_SIGNING_KEY,'hex')).update(['kg-stories-media','v1','image-playback','GET',gatewayHost,url.pathname,String(exp)].join('\n')).digest('hex');
+     assert.equal(url.searchParams.get('sig'),mac);
+    }
+   }
+  }
+ }
+})));
+test('opt-in with invalid enabled signing config fails closed; explicit legacy remains compatible',()=>withEnv(()=>usingProvider(async()=>{
+ process.env.STORIES_MEDIA_GATEWAY_SIGNING_ENABLED='true';
+ for(const [key,bad] of [['STORIES_MEDIA_GATEWAY_SIGNING_KEY',''],['STORIES_MEDIA_GATEWAY_HOSTNAME','evil.example'],['STORIES_MEDIA_GATEWAY_SIGNING_ENABLED','invalid']]){
+  const old=process.env[key];process.env[key]=bad;
+  try{
+   await assert.rejects(new MediaPlaybackService(dbFixture().db).publicPlayback('story','hd','gateway-v1'),BadGatewayException);
+   assert.equal(new URL((await new MediaPlaybackService(dbFixture().db).publicPlayback('story','hd')).playbackUrl).hostname,legacyHost);
+  }finally{process.env[key]=old;}
+ }
+})));
+test('opt-in never bypasses active/revision fence or provider verification',()=>withEnv(()=>usingProvider(async()=>{
+ process.env.STORIES_MEDIA_GATEWAY_SIGNING_ENABLED='true';
+ await assert.rejects(new MediaPlaybackService(dbFixture('IMAGE',true).db).publicPlayback('story','hd','gateway-v1'),NotFoundException);
+ const original=global.fetch;global.fetch=async()=>response({},503);
+ try{await assert.rejects(new MediaPlaybackService(dbFixture().db).publicPlayback('story','hd','gateway-v1'),BadGatewayException);}finally{global.fetch=original;}
+})));
+test('ADMIN preview has independent default-off switch and preserves draft/revision checks',()=>withEnv(()=>usingProvider(async()=>{
+ for(const master of ['false','true']){
+  process.env.STORIES_MEDIA_GATEWAY_SIGNING_ENABLED=master;
+  for(const admin of [undefined,'false','true']){
+   if(admin===undefined)delete process.env.STORIES_MEDIA_GATEWAY_ADMIN_PREVIEW_ENABLED;else process.env.STORIES_MEDIA_GATEWAY_ADMIN_PREVIEW_ENABLED=admin;
+   const f=previewFixture();
+   const result=await new MediaPlaybackService(f.db).preview('story');
+   assert.equal(new URL(result.playbackUrl).hostname,master==='true'&&admin==='true'?gatewayHost:legacyHost);
+   assert.equal(f.queries.length,2);
+  }
+ }
+ await assert.rejects(new MediaPlaybackService(previewFixture('IMAGE',true).db).preview('story'),NotFoundException);
+ const invalid=previewFixture();invalid.row.channel.enabled=false;
+ await assert.rejects(new MediaPlaybackService(invalid.db).preview('story'),NotFoundException);
+ process.env.STORIES_MEDIA_GATEWAY_SIGNING_KEY='';
+ await assert.rejects(new MediaPlaybackService(previewFixture().db).preview('story'),BadGatewayException);
+ process.env.STORIES_MEDIA_GATEWAY_ADMIN_PREVIEW_ENABLED='invalid';
+ await assert.rejects(new MediaPlaybackService(previewFixture().db).preview('story'),BadGatewayException);
+})));
+test('Stream playback and preview are independent of gateway switches and variant verification',()=>withEnv(async()=>{
+ process.env.STORIES_MEDIA_GATEWAY_SIGNING_ENABLED='true';
+ process.env.STORIES_MEDIA_GATEWAY_ADMIN_PREVIEW_ENABLED='true';
+ process.env.STORIES_MEDIA_GATEWAY_SIGNING_KEY='';
+ const original=global.fetch;global.fetch=async()=>assert.fail('Video must not verify Images');
+ try{
+  for(const capability of ['legacy','gateway-v1']){
+   const result=await new MediaPlaybackService(dbFixture('VIDEO').db).publicPlayback('story','premium',capability);
+   assert.equal(result.playbackUrl,'https://customer-abcd.cloudflarestream.com/a.b.c/manifest/video.m3u8');
+  }
+  assert.equal((await new MediaPlaybackService(previewFixture('VIDEO').db).preview('story')).playbackUrl,'https://customer-abcd.cloudflarestream.com/a.b.c/manifest/video.m3u8');
  }finally{global.fetch=original;}
 }));
