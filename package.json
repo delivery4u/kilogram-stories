@@ -10,7 +10,7 @@
     "typecheck": "prisma generate && tsc --noEmit -p tsconfig.json",
     "start": "node dist/main.js",
     "test": "node --test test/*.test.cjs",
-    "test:media-gateway": "tsc -p workers/media-gateway/tsconfig.json && node --test workers/media-gateway/test/*.test.cjs",
+    "test:media-gateway": "tsc -p workers/media-gateway/tsconfig.json && node --experimental-strip-types --test workers/media-gateway/test/*.test.cjs",
     "prisma:validate": "prisma validate",
     "prisma:deploy": "prisma migrate deploy"
   },

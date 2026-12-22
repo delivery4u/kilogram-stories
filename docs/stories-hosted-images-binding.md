@@ -9,7 +9,8 @@ account verification. Branch based on merged PR #6 (`fa2075f`).
   variant, expiresIn: 120
   })`. Cloudflare signs the upstream URL, so this Worker needs no Cloudflare
   Images signing key, REST API token or origin-key fallback.
-- Declare the Hosted Images binding and Workers Cache API in Wrangler.
+- Declare the Hosted Images binding in Wrangler. HF1 explicitly disables
+  pre-execution Workers Caching; the in-handler Cache API is independent.
 - The already implemented gateway checks the generated URL against the exact
   configured account hash, asset, allowlisted variant, HTTPS
   `imagedelivery.net`, exp and sig **before** the origin fetch.
@@ -31,7 +32,7 @@ preview_urls = false
 binding = "IMAGES"
 
 [cache]
-enabled = true
+enabled = false
 
 [vars]
 STORIES_MEDIA_GATEWAY_ENABLED = "false"
@@ -41,6 +42,8 @@ STORIES_MEDIA_CACHE_GENERATION = "v1"
 [observability]
 enabled = false
 ```
+
+See `stories-media-gateway-hardening.md` for the security correction and runtime gate.
 
 No custom domain/route, Cloudflare account ID, deploy pipeline or production
 secret is committed. Missing/invalid binding or configuration returns the
@@ -134,6 +137,6 @@ WEB / MOBILE compatibility. These require explicit read-only Cloudflare
 verification and, later, a controlled approved test deployment.
 
 Documentation: [Hosted Images binding](https://developers.cloudflare.com/images/storage/binding/),
-[Workers Cache](https://developers.cloudflare.com/workers/runtime-apis/cache/),
+[Cache API](https://developers.cloudflare.com/workers/runtime-apis/cache/),
 [Private hosted images](https://developers.cloudflare.com/images/optimization/hosted-images/serve-private-images/),
 [Images optimization binding](https://developers.cloudflare.com/images/optimization/binding/).

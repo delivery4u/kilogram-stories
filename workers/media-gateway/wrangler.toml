@@ -10,9 +10,10 @@ preview_urls = false
 [images]
 binding = "IMAGES"
 
-# Enable edge-local Workers Cache API, not an external storage product.
+# Disable pre-execution Workers Caching: every request must reach HMAC/expiry checks.
+# The explicit caches.default Cache API remains available independently.
 [cache]
-enabled = true
+enabled = false
 
 [vars]
 STORIES_MEDIA_GATEWAY_ENABLED = "false"

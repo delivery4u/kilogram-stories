@@ -47,6 +47,11 @@ function failure(status: number): Response {
   return new Response(status === 403 ? 'Forbidden' : 'Media unavailable', {status, headers});
 }
 
+// Also used at the runtime boundary if binding/cache acquisition fails.
+export function gatewayUnavailable(): Response {
+  return failure(503);
+}
+
 function cachedCopy(image: ImageBytes): Response {
   return new Response(image.bytes, {status: 200, headers: {
     'Cache-Control': `public, max-age=${CACHE_TTL_SECONDS}`,
