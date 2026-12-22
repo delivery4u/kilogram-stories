@@ -64,10 +64,13 @@ export function unexpired(exp: number, nowMs: number): boolean {
 // coercion, duplicate keys, alternate encodings, aliases or query reordering.
 export function parseGrant(request: Request, hostname: string, nowMs: number): Grant | null {
   if (request.method !== 'GET' || !HOST.test(hostname) || request.url.length > 512) return null;
+  // This is the only public route: plaintext HTTP and synthetic cache keys
+  // cannot match, even if a signature is otherwise valid.
   const prefix = 'https://' + hostname;
   if (!request.url.startsWith(prefix + '/')) return null;
-  const match = /^\/v1\/image\/([A-Za-z0-9_-]{1,128})\/([A-Za-z0-9_-]{1,64})\?exp=([1-9][0-9]{0,12})&sig=([a-f0-9]{64})$/.exec(request.url.slice(prefix.length));
-  if (!match || !isVariant(match[2])) return null;
+  const path = request.url.slice(prefix.length);
+  const match = /^\/v1\/image\/([A-Za-z0-9_-]{1,128})\/([A-Za-z0-9_-]{1,64})\?exp=([1-9][0-9]{0,12})&sig=([a-f0-9]{64})$/.exec(path);
+  if (!match || match[0] !== path || !isVariant(match[2])) return null;
   const exp = Number(match[3]);
   if (!Number.isSafeInteger(exp) || !unexpired(exp, nowMs)) return null;
   return {hostname, assetId: match[1], variant: match[2], exp, sig: match[4]};
