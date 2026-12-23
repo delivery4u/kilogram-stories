@@ -3,7 +3,7 @@ import { StoriesDatabase } from '../database';
 import { isLocale, locales, publicationWindow } from './lifecycle';
 import { StoryTargetKind, Prisma } from '@prisma/client';
 import { publicMediaMetadata } from '../media/dimensions';
-import { activeStoryWhere, assertDraftBinding, isListingTarget, listingSources, listingTargetsEnabled, publicationTargetWhere, publicCtaDescriptor, VerifiedTarget } from './listing-target';
+import { activeStoryWhere, assertDraftBinding, isVerifiedTarget, enabledTargetSources, publicationTargetWhere, publicCtaDescriptor, VerifiedTarget } from './listing-target';
 
 @Injectable()
 export class StoriesCore {
@@ -51,9 +51,10 @@ export class StoriesCore {
     return row;
   }
   async ctaCandidate(id:string,now=new Date()){
-    if(process.env.STORIES_PUBLIC_FEED_ENABLED!=='true'||!listingTargetsEnabled())throw new NotFoundException();
-    const row=await this.db.story.findFirst({where:{id,...activeStoryWhere(now),targetKind:{in:[...listingSources]},targetId:{not:null}},select:{targetKind:true,targetId:true}});
-    if(!row||!isListingTarget(row.targetKind,row.targetId))throw new NotFoundException();
+    const sources=enabledTargetSources();
+    if(process.env.STORIES_PUBLIC_FEED_ENABLED!=='true'||!sources.length)throw new NotFoundException();
+    const row=await this.db.story.findFirst({where:{id,...activeStoryWhere(now),targetKind:{in:sources},targetId:{not:null}},select:{targetKind:true,targetId:true}});
+    if(!row||!isVerifiedTarget(row.targetKind,row.targetId))throw new NotFoundException();
     // Internal candidate only, never a public navigation result. Main API must revalidate.
     return {version:1 as const,source:row.targetKind,id:row.targetId};
   }
@@ -62,6 +63,6 @@ export class StoriesCore {
     // All is an explicit public feed scope, never a stored publication language.
     const language = locale === 'all' ? {in:[...locales]} : locale;
     const rows = await this.db.story.findMany({where:{locale:language,...activeStoryWhere(now)},orderBy:[{channel:{position:'asc'}},{publishAt:'desc'},{id:'asc'}],take:100,select:{id:true,title:true,locale:true,publishAt:true,expiresAt:true,targetKind:true,targetId:true,channel:{select:{key:true,kind:true}},media:{select:{kind:true,playbackUrl:true,width:true,height:true,durationSeconds:true}}}});
-    return {items:rows.map(({targetKind,targetId,...row})=>({...row,media:row.media?{kind:row.media.kind,playbackUrl:row.media.playbackUrl,...publicMediaMetadata(row.media)}:row.media,...(listingTargetsEnabled()?publicCtaDescriptor({...row,targetKind,targetId}):{})}))};
+    return {items:rows.map(({targetKind,targetId,...row})=>({...row,media:row.media?{kind:row.media.kind,playbackUrl:row.media.playbackUrl,...publicMediaMetadata(row.media)}:row.media,...publicCtaDescriptor({...row,targetKind,targetId})}))};
   }
 }
