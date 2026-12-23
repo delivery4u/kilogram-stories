@@ -3,7 +3,7 @@ import type { ServerResponse } from 'node:http';
 import { Res, BadRequestException, NotFoundException, Body, Controller, Get, Header, Headers, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { GatewayGuard } from '../stories/admin-auth';
 import { actor, objectBody, revision } from '../stories/admin.controller';
-import { MediaPlaybackService } from './playback';
+import { MediaPlaybackService, isPlaybackDelivery } from './playback';
 import { publicPlaybackAdmission } from '../stories/public-admission';
 import { isImageQuality } from './adaptive-images';
 function id(value:string){if(!/^[A-Za-z0-9_-]{1,128}$/.test(value))throw new BadRequestException('Invalid identifier');return value;}
@@ -24,13 +24,14 @@ export class PublicPlaybackController{
  @Get(':id/playback')
  @Header('Cache-Control','private, no-store')
  @Header('X-Robots-Tag','noindex, nofollow')
- playback(@Param('id') storyId:string,@Query('quality') quality:unknown='default',@Res({passthrough:true}) response?:ServerResponse){
+ playback(@Param('id') storyId:string,@Query('quality') quality:unknown='default',@Res({passthrough:true}) response?:ServerResponse,@Query('delivery') delivery:unknown='legacy'){
   if(process.env.STORIES_PUBLIC_FEED_ENABLED!=='true')throw new NotFoundException();
   const validId=id(storyId);
   if(!isImageQuality(quality))throw new BadRequestException('Invalid quality');
+  if(!isPlaybackDelivery(delivery))throw new BadRequestException('Invalid delivery');
   const start=performance.now();
   return publicPlaybackAdmission.run(async()=>{
-   const result=await this.service.publicPlayback(validId,quality);
+   const result=await this.service.publicPlayback(validId,quality,delivery);
    response?.setHeader('Server-Timing',`playback;dur=${(performance.now()-start).toFixed(1)}`);
    return result;
   });
