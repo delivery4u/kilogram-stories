@@ -50,5 +50,9 @@ export function activeStoryWhere(now:Date,env:NodeJS.ProcessEnv=process.env):Pri
 }
 export function publicCtaDescriptor(row:{id:string;targetKind:string|null;targetId:string|null}){
  if(!isVerifiedTarget(row.targetKind,row.targetId))return {};
- return {cta:{version:1 as const,resolvePath:'/api/stories/'+row.id+'/cta'}};
+ const resolvePath='/api/stories/'+row.id+'/cta';
+ // Older WEB/MOBILE clients understand only v1 (commerce). They keep playing
+ // the article media but ignore its v2 action. Resolver candidates remain v1.
+ if(row.targetKind==='ARTICLE')return {cta:{version:2 as const,kind:'ARTICLE' as const,resolvePath}};
+ return {cta:{version:1 as const,resolvePath}};
 }
